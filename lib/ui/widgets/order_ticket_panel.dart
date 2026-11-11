@@ -37,9 +37,9 @@ class OrderTicketPanel extends ConsumerWidget {
           // 1. Consolidated Top Header: [Register | Orders] + Odoo Status Badge + [⋮ Menu]
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: AppColors.cyanTopbar,
-              border: Border(bottom: BorderSide(color: AppColors.borderDark, width: 2)),
+              border: const Border(bottom: BorderSide(color: AppColors.borderDark, width: 2)),
             ),
             child: Row(
               children: [
@@ -329,7 +329,7 @@ class OrderTicketPanel extends ConsumerWidget {
                   child: Opacity(
                     opacity: 0.12,
                     child: Image.asset(
-                      controller.businessMode.isFnb ? 'assets/images/paj_logo.png' : 'assets/images/arawali_logo.png',
+                      'assets/images/store_logo.png',
                       width: 220,
                       fit: BoxFit.contain,
                     ),
@@ -842,7 +842,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                   title: Row(
                                     children: [
                                       Image.asset(
-                                        isFnbMode ? 'assets/images/paj_logo.png' : 'assets/images/arawali_logo.png',
+                                        'assets/images/store_logo.png',
                                         height: 42,
                                         fit: BoxFit.contain,
                                       ),
@@ -938,6 +938,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                             trackingNumber: trackingNumber,
                                             items: completedItems,
                                             channelName: completedChannelName,
+                                            customerName: completedCustomer?.name ?? (completedChannelName.toLowerCase().contains('grab') || completedChannelName.toLowerCase().contains('shopee') ? completedChannelName : null),
                                             note: completedNote,
                                             cashierName: cashierName,
                                           );
@@ -1012,6 +1013,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                       trackingNumber: trackingNumber,
                                       items: completedItems,
                                       channelName: completedChannelName,
+                                      customerName: completedCustomer?.name ?? (completedChannelName.toLowerCase().contains('grab') || completedChannelName.toLowerCase().contains('shopee') ? completedChannelName : null),
                                       note: completedNote,
                                       cashierName: cashierName,
                                     );

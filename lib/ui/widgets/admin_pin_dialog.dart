@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_colors.dart';
+import 'pos_refund_approval_dialog.dart';
 
 class AdminPinDialog extends StatefulWidget {
   final String title;
@@ -31,6 +32,30 @@ class AdminPinDialog extends StatefulWidget {
     );
     return result ?? false;
   }
+
+  /// Dynamic Super Admin approval for POS refunds via AraRestock App
+  static Future<bool> verifyRefundApproval(
+    BuildContext context, {
+    required String orderRef,
+    required double amount,
+    required List<Map<String, dynamic>> items,
+    required String cashierName,
+    String? posConfigName,
+    int? posSessionId,
+    String? reason,
+    List<String>? allowedEmergencyPins,
+  }) =>
+      PosRefundApprovalDialog.verify(
+        context,
+        orderRef: orderRef,
+        amount: amount,
+        items: items,
+        cashierName: cashierName,
+        posConfigName: posConfigName,
+        posSessionId: posSessionId,
+        reason: reason,
+        allowedEmergencyPins: allowedEmergencyPins,
+      );
 
   @override
   State<AdminPinDialog> createState() => _AdminPinDialogState();

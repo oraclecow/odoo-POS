@@ -1379,6 +1379,7 @@ class OdooClient {
     String? orderNote,
     String? channelTag,
     PosCashier? cashier,
+    int? pricelistId,
   }) async {
     final sessionId = _activeSessionId ?? await fetchActiveSession();
     if (sessionId == null) {
@@ -1514,6 +1515,7 @@ class OdooClient {
         if (effectiveCashier != null && effectiveCashier.id > 0) 'employee_id': effectiveCashier.id,
         if (effectiveCashier != null) 'cashier': effectiveCashier.name,
         if (effectiveCashier?.userId != null) 'user_id': effectiveCashier!.userId,
+        if (pricelistId != null) 'pricelist_id': pricelistId,
       }
     ];
 

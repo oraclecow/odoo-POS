@@ -62,8 +62,8 @@ class UpdateCheckResult {
 }
 
 class AppUpdateService {
-  static const int currentVersionCode = 4;
-  static const String currentVersionName = '1.0.3';
+  static const int currentVersionCode = 10;
+  static const String currentVersionName = '3.0.0';
 
   /// Check version.json from the active server with multi-tier fallback
   static Future<UpdateCheckResult> checkForUpdates({String? serverBaseUrl}) async {
@@ -76,9 +76,11 @@ class AppUpdateService {
         if (base.contains(':8069')) {
           final host = Uri.parse(base).host;
           base = 'http://$host:8089';
+          candidateUris.add(Uri.parse('http://$host:8080/version.json'));
         }
         candidateUris.add(Uri.parse('$base/version.json'));
       }
+      candidateUris.add(Uri.parse('http://192.168.1.222:8080/version.json'));
       candidateUris.add(Uri.parse('http://192.168.200.196:8089/version.json'));
       candidateUris.add(Uri.parse('http://192.168.201.201:8089/version.json'));
       candidateUris.add(Uri.parse('https://raw.githubusercontent.com/oraclecow/odoo-POS/main/web/version.json'));

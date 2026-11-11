@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/models/odoo_pos_models.dart';
 import '../../data/services/odoo_client.dart';
 import '../../logic/pos_controller.dart';
 import '../core/app_colors.dart';
+import 'cash_flow_settings_dialog.dart';
 
 class OdooConnectionDialog extends StatefulWidget {
   final OdooClient odooClient;
@@ -23,6 +25,7 @@ class _OdooConnectionDialogState extends State<OdooConnectionDialog> {
   late TextEditingController _urlController;
   final TextEditingController _pinController = TextEditingController();
   late OdooCompanyProfile _selectedProfile;
+  late PosBusinessMode _selectedMode;
   bool _isLoading = false;
   String? _statusMessage;
   bool _isSuccess = false;
@@ -33,6 +36,7 @@ class _OdooConnectionDialogState extends State<OdooConnectionDialog> {
     _dbController = TextEditingController(text: widget.odooClient.database);
     _urlController = TextEditingController(text: widget.odooClient.baseUrl);
     _selectedProfile = widget.odooClient.profile;
+    _selectedMode = widget.controller.businessMode;
   }
 
   Future<void> _testAndConnect() async {
@@ -45,6 +49,7 @@ class _OdooConnectionDialogState extends State<OdooConnectionDialog> {
       widget.odooClient.baseUrl = _urlController.text.trim();
       widget.odooClient.switchDatabase(_dbController.text.trim());
       widget.odooClient.switchProfile(_selectedProfile);
+      await widget.controller.setBusinessMode(_selectedMode);
 
       final uid = await widget.odooClient.authenticate();
       final sessionId = await widget.odooClient.fetchActiveSession();
@@ -116,6 +121,105 @@ class _OdooConnectionDialogState extends State<OdooConnectionDialog> {
               ),
               const Divider(color: AppColors.divider),
               const SizedBox(height: 10),
+
+              // Global Business Mode Segmented Control
+              const Text(
+                'Mode Operasional POS (Global Setting)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade100,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.grey.shade300),
+                ),
+                padding: const EdgeInsets.all(4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () {
+                          setState(() {
+                            _selectedMode = PosBusinessMode.retail;
+                            if (_selectedProfile.mode == PosBusinessMode.fnb) {
+                              _selectedProfile = OdooCompanyProfile.availableProfiles.firstWhere(
+                                (p) => p.mode == PosBusinessMode.retail,
+                                orElse: () => OdooCompanyProfile.availableProfiles.first,
+                              );
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _selectedMode == PosBusinessMode.retail ? AppColors.deepSlate : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.storefront_rounded, size: 16, color: _selectedMode == PosBusinessMode.retail ? Colors.white : Colors.grey.shade700),
+                              const SizedBox(width: 6),
+                              Text(
+                                '🏪 Retail (Supermarket)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: _selectedMode == PosBusinessMode.retail ? Colors.white : Colors.grey.shade700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () {
+                          setState(() {
+                            _selectedMode = PosBusinessMode.fnb;
+                            if (_selectedProfile.mode == PosBusinessMode.retail) {
+                              _selectedProfile = OdooCompanyProfile.availableProfiles.firstWhere(
+                                (p) => p.mode == PosBusinessMode.fnb,
+                                orElse: () => OdooCompanyProfile.availableProfiles.first,
+                              );
+                            }
+                          });
+                        },
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _selectedMode == PosBusinessMode.fnb ? AppColors.tropicalCyan : Colors.transparent,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.local_cafe_rounded, size: 16, color: _selectedMode == PosBusinessMode.fnb ? Colors.black : Colors.grey.shade700),
+                              const SizedBox(width: 6),
+                              Text(
+                                '🥤 F&B (PAJ & Bakery)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: _selectedMode == PosBusinessMode.fnb ? Colors.black : Colors.grey.shade700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
 
               // Server URL Field
               const Text('Odoo Server URL', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.textSecondary)),
@@ -208,6 +312,39 @@ class _OdooConnectionDialogState extends State<OdooConnectionDialog> {
                       child: const Text('Simpan PIN', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 12),
+
+              // Quick Cash Preset Config
+              InkWell(
+                onTap: () {
+                  CashFlowSettingsDialog.show(
+                    context,
+                    isFnb: _selectedProfile.mode == PosBusinessMode.fnb,
+                  );
+                },
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.tune_rounded, size: 20, color: AppColors.primaryGreen),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Atur Alasan Cepat & Nominal Kas (Cash In/Out)',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, size: 20, color: Colors.grey),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 14),

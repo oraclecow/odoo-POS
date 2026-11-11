@@ -8,6 +8,7 @@ import '../../logic/pos_controller.dart';
 import '../core/app_colors.dart';
 import 'admin_pin_dialog.dart';
 import 'return_order_dialog.dart';
+import 'pos_refund_approval_dialog.dart';
 
 class OrderHistoryPanel extends StatefulWidget {
   final OdooClient odooClient;
@@ -209,18 +210,6 @@ class _OrderHistoryPanelState extends State<OrderHistoryPanel> {
                                                   side: const BorderSide(color: Colors.red),
                                                 ),
                                                 onPressed: () async {
-                                                  final allowedPins = [
-                                                    widget.controller?.activeCashier?.pin,
-                                                  ].whereType<String>().toList();
-
-                                                  final ok = await AdminPinDialog.verify(
-                                                    context,
-                                                    title: 'OTORISASI RETUR BARANG',
-                                                    message: 'Masukkan PIN Supervisor atau Kasir untuk proses retur.',
-                                                    allowedPins: allowedPins,
-                                                  );
-                                                  if (!ok || !context.mounted) return;
-
                                                   List<Map<String, dynamic>> lines = [];
                                                   try {
                                                     lines = await widget.odooClient.fetchOrderLines(order.id);
@@ -240,8 +229,38 @@ class _OrderHistoryPanelState extends State<OrderHistoryPanel> {
                                                     lines: lines,
                                                   );
 
-                                                  if (selections != null && selections.isNotEmpty && context.mounted) {
-                                                    for (final sel in selections) {
+                                                  if (selections == null || selections.isEmpty || !context.mounted) return;
+
+                                                  final totalRefundAmount = selections.fold<double>(
+                                                    0,
+                                                    (sum, s) => sum + (s.unitPrice * s.returnQty).toDouble(),
+                                                  );
+                                                  final itemsPayload = selections.map((s) => {
+                                                    'product_id': s.productId,
+                                                    'name': s.productName,
+                                                    'qty': s.returnQty,
+                                                    'price': s.unitPrice,
+                                                  }).toList();
+
+                                                  final allowedPins = [
+                                                    widget.controller?.activeCashier?.pin,
+                                                  ].whereType<String>().toList();
+
+                                                  final ok = await PosRefundApprovalDialog.verify(
+                                                    context,
+                                                    orderRef: order.posReference.isNotEmpty ? order.posReference : order.name,
+                                                    amount: totalRefundAmount,
+                                                    items: itemsPayload,
+                                                    cashierName: widget.controller?.activeCashier?.name ?? 'Kasir',
+                                                    posConfigName: widget.odooClient.profile.displayName,
+                                                    posSessionId: widget.controller?.activeSessionId ?? 0,
+                                                    reason: selections.first.returnRef,
+                                                    allowedEmergencyPins: allowedPins,
+                                                  );
+
+                                                  if (!ok || !context.mounted) return;
+
+                                                  for (final sel in selections) {
                                                       final existingProd = widget.controller?.filteredProducts.firstWhere(
                                                         (p) => p.id == sel.productId,
                                                         orElse: () => JuiceProduct(
@@ -268,9 +287,8 @@ class _OrderHistoryPanelState extends State<OrderHistoryPanel> {
                                                         backgroundColor: Colors.green,
                                                       ),
                                                     );
-                                                  }
-                                                },
-                                              ),
+                                                  },
+                                                ),
                                               const SizedBox(width: 6),
                                               // Reprint button
                                               OutlinedButton.icon(

@@ -98,9 +98,9 @@ class _CatalogPanelState extends ConsumerState<CatalogPanel> {
           // 1. Search & Barcode Input Bar
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: AppColors.topbarBg,
-              border: Border(bottom: BorderSide(color: AppColors.borderDark, width: 2)),
+              border: const Border(bottom: BorderSide(color: AppColors.borderDark, width: 2)),
             ),
             child: Row(
               children: [
@@ -181,9 +181,9 @@ class _CatalogPanelState extends ConsumerState<CatalogPanel> {
           if (controller.categories.length > 1)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 color: AppColors.topbarBg,
-                border: Border(bottom: BorderSide(color: AppColors.borderDark, width: 1.5)),
+                border: const Border(bottom: BorderSide(color: AppColors.borderDark, width: 1.5)),
               ),
               child: ScrollableCategoryBar(
                 categories: controller.categories,

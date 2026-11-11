@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../core/config/cash_flow_preset_manager.dart';
+import '../../core/models/odoo_pos_models.dart';
 import '../../data/services/odoo_client.dart';
 import '../../data/services/printer/printer_service.dart';
 import '../../data/services/printer/printer_settings.dart';
@@ -54,11 +56,25 @@ class _CashInOutDialogState extends State<CashInOutDialog> {
   void initState() {
     super.initState();
     _type = widget.initialType;
+    _initPresets();
   }
 
-  final _quickAmounts = const [50000, 100000];
-  final _quickReasonsOut = const ['Top up Kas Kecil', 'Setoran', 'Operasional'];
-  final _quickReasonsIn = const ['Top up Kas Kecil', 'Setoran', 'Operasional'];
+  List<int> _quickAmounts = const [50000, 100000];
+  List<String> _quickReasonsOut = const ['Top up Kas Kecil', 'Setoran', 'Operasional'];
+  List<String> _quickReasonsIn = const ['Top up Kas Kecil', 'Setoran', 'Operasional'];
+
+  Future<void> _initPresets() async {
+    final isFnb = widget.odooClient.profile.mode == PosBusinessMode.fnb;
+    final reasons = await CashFlowPresetManager.getActiveReasons(isFnb: isFnb);
+    final amounts = await CashFlowPresetManager.getActiveAmounts(isFnb: isFnb);
+    if (mounted) {
+      setState(() {
+        _quickReasonsOut = reasons;
+        _quickReasonsIn = reasons;
+        _quickAmounts = amounts;
+      });
+    }
+  }
 
   @override
   void dispose() {

@@ -161,5 +161,29 @@ void main() {
       expect(preview.contains('Terima kasih atas kunjungan anda'), isTrue);
       expect(preview.contains('Tunjukkan Resi untuk parkir gratis'), isTrue);
     });
+
+    test('Kitchen receipt prominently features customer name over receipt number', () async {
+      final items = [
+        CartItem(
+          lineId: '1',
+          product: const JuiceProduct(id: 1, name: 'AVOCADO LOVER', price: 25000, category: 'Juice'),
+          modifiers: const SelectedModifiers(),
+          quantity: 2,
+        ),
+      ];
+
+      final res = await printer.printKitchenSlip(
+        orderNumber: 77,
+        items: items,
+        customerName: 'Kak Sarah',
+        channelName: 'GrabFood GF-889',
+      );
+
+      final preview = res['preview'] as String? ?? '';
+      expect(preview.contains('PELANGGAN:'), isTrue);
+      expect(preview.contains('KAK SARAH'), isTrue);
+      expect(preview.contains('CHANNEL: GrabFood GF-889'), isTrue);
+      expect(preview.contains('2x AVOCADO LOVER'), isTrue);
+    });
   });
 }

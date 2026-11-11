@@ -13,6 +13,8 @@ import 'package:http/http.dart' as http;
 import '../data/repositories/juice_pos_repository.dart';
 import '../data/services/odoo_client.dart';
 import '../core/config/runtime_config_loader.dart';
+import '../core/config/app_mode.dart';
+import '../ui/core/app_colors.dart';
 
 final odooClientProvider = Provider<OdooClient>((ref) => OdooClient());
 
@@ -110,8 +112,13 @@ class PosController extends ChangeNotifier {
   OdooCompanyProfile get activeProfile =>
       _repository.odooClient?.profile ?? OdooCompanyProfile.availableProfiles.first;
 
-  PosBusinessMode get businessMode => activeProfile.mode;
-  WorkerUiGuardrails get guardrails => activeProfile.guardrails;
+  PosBusinessMode get businessMode => AppThemeState.mode;
+  WorkerUiGuardrails get guardrails => WorkerUiGuardrails.forMode(businessMode);
+
+  Future<void> setBusinessMode(PosBusinessMode mode) async {
+    await AppThemeState.setMode(mode);
+    notifyListeners();
+  }
 
   Future<void> _initAndSync() async {
     try {
@@ -119,6 +126,7 @@ class PosController extends ChangeNotifier {
       await loadProductImageSettings();
       await _checkLocalProxy();
       await _repository.odooClient?.loadSavedSettings();
+      await AppThemeState.loadSavedMode(fallback: activeProfile.mode);
       await loadCashiers();
       await checkSession();
     } catch (_) {}

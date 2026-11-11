@@ -282,10 +282,10 @@ class _PaymentDialogState extends State<PaymentDialog> {
                   children: [
                     Row(
                       children: [
-                        Image.asset('assets/images/arawali_logo.png', height: 38, fit: BoxFit.contain),
+                        Image.asset('assets/images/store_logo.png', height: 38, fit: BoxFit.contain),
                         const SizedBox(width: 10),
                         const Text(
-                          'ARAWALI POS CHECKOUT',
+                          'ODOO POS CHECKOUT',
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary),
                         ),
                       ],

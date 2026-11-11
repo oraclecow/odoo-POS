@@ -1,15 +1,15 @@
 {
-  "version_code": 4,
-  "version_name": "1.0.3",
-  "web_version": "1.0.3",
+  "version_code": 10,
+  "version_name": "3.0.0",
+  "web_version": "3.0.0",
   "apk_url": "/app-release.apk",
-  "windows_zip_url": "/AraPOS_windows_x64.zip",
+  "windows_zip_url": "/paj_pos_windows.zip",
   "linux_tar_url": "/AraPOS_Modular_Linux_x64.tar.gz",
-  "release_date": "2026-10-26",
+  "release_date": "2026-11-12",
   "release_notes": [
-    "Auto-force-close session discrepancies <= Rp 1,000 without blocking cashiers",
-    "Interactive acknowledge & force-close dialog with exact difference in IDR",
-    "In-app desktop self-updater for Windows and Linux cashier terminals",
-    "Multi-tier update server fallbacks with direct GitHub upstream resolution"
+    "Unified Odoo POS v3.0.0 (Retail & FnB in single codebase)",
+    "Dynamic business mode toggle in settings (Slate & Solar vs Emerald)",
+    "Human-centric kitchen receipt with prominent Customer Name shoutout",
+    "Configurable petty cash quick reasons and nominal templates"
   ]
 }

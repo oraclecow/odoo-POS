@@ -291,6 +291,7 @@ class DeliveryOrderService extends ChangeNotifier {
           orderNumber: orderNumber,
           items: items,
           channelName: '${order.channelLabel} #${order.orderId}',
+          customerName: order.customerName.isNotEmpty ? order.customerName : '${order.channelLabel} #${order.orderId}',
           posReference: subResult?.posReference,
           trackingNumber: subResult?.trackingNumber ?? order.orderId,
           note: order.orderNotes,
