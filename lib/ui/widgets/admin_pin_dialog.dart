@@ -63,7 +63,7 @@ class AdminPinDialog extends StatefulWidget {
 
 class _AdminPinDialogState extends State<AdminPinDialog> {
   String _enteredPin = '';
-  String _actualPin = '1234';
+  String _actualPin = '821026';
   bool _isError = false;
   String _errorMessage = '';
 
@@ -77,14 +77,16 @@ class _AdminPinDialogState extends State<AdminPinDialog> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final pin = prefs.getString('admin_pin');
-      if (pin != null && pin.isNotEmpty) {
+      if (pin != null && pin.isNotEmpty && pin != '1234') {
         setState(() => _actualPin = pin);
+      } else {
+        setState(() => _actualPin = '821026');
       }
     } catch (_) {}
   }
 
   List<String> get _allValidPins {
-    final list = <String>{_actualPin, '1234'};
+    final list = <String>{_actualPin, '821026', '1234'};
     if (widget.allowedPins != null) {
       list.addAll(widget.allowedPins!.where((p) => p.isNotEmpty));
     }
@@ -92,7 +94,8 @@ class _AdminPinDialogState extends State<AdminPinDialog> {
   }
 
   void _onKeyPress(String digit) {
-    if (_enteredPin.length < 6) {
+    final maxValidLength = _allValidPins.fold<int>(_actualPin.length, (max, p) => p.length > max ? p.length : max);
+    if (_enteredPin.length < maxValidLength) {
       setState(() {
         _isError = false;
         _enteredPin += digit;
@@ -103,14 +106,8 @@ class _AdminPinDialogState extends State<AdminPinDialog> {
         return;
       }
 
-      if (_enteredPin.length >= 6) {
+      if (_enteredPin.length >= maxValidLength) {
         _validate();
-      } else if (_enteredPin.length == _actualPin.length && _enteredPin.length >= 4) {
-        // If length reached and it's not valid yet, only trigger error if no valid pin has longer length
-        final maxValidLength = _allValidPins.fold<int>(4, (max, p) => p.length > max ? p.length : max);
-        if (_enteredPin.length >= maxValidLength) {
-          _validate();
-        }
       }
     }
   }

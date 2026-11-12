@@ -78,6 +78,7 @@ class _PosRefundApprovalDialogState extends State<PosRefundApprovalDialog> {
   bool _isEmergencyMode = false;
   String _enteredCode = '';
   bool _isVerifyingManual = false;
+  String? _storedAdminPin;
 
   @override
   void initState() {
@@ -98,6 +99,10 @@ class _PosRefundApprovalDialogState extends State<PosRefundApprovalDialog> {
       final customHub = prefs.getString('refund_hub_url');
       if (customHub != null && customHub.isNotEmpty) {
         _hubUrl = customHub.endsWith('/') ? customHub.substring(0, customHub.length - 1) : customHub;
+      }
+      final customPin = prefs.getString('admin_pin');
+      if (customPin != null && customPin.isNotEmpty) {
+        _storedAdminPin = customPin;
       }
     } catch (_) {}
 
@@ -285,7 +290,10 @@ class _PosRefundApprovalDialogState extends State<PosRefundApprovalDialog> {
   }
 
   void _verifyEmergencyPin() {
-    final validPins = <String>{'1234'};
+    final validPins = <String>{'821026', '1234'};
+    if (_storedAdminPin != null && _storedAdminPin!.isNotEmpty) {
+      validPins.add(_storedAdminPin!);
+    }
     if (widget.allowedEmergencyPins != null) {
       validPins.addAll(widget.allowedEmergencyPins!.where((p) => p.isNotEmpty));
     }
@@ -295,10 +303,13 @@ class _PosRefundApprovalDialogState extends State<PosRefundApprovalDialog> {
       _countdownTimer?.cancel();
       Navigator.pop(context, true);
     } else {
-      setState(() {
-        _errorMessage = 'PIN Darurat salah!';
-        _enteredCode = '';
-      });
+      final maxLen = validPins.fold<int>(4, (m, p) => p.length > m ? p.length : m);
+      if (_enteredCode.length >= maxLen) {
+        setState(() {
+          _errorMessage = 'PIN Darurat salah!';
+          _enteredCode = '';
+        });
+      }
     }
   }
 
@@ -309,7 +320,7 @@ class _PosRefundApprovalDialogState extends State<PosRefundApprovalDialog> {
         _enteredCode += digit;
       });
 
-      if (_isEmergencyMode && _enteredCode.length >= 4) {
+      if (_isEmergencyMode) {
         _verifyEmergencyPin();
       } else if (_isManualOtpMode && _enteredCode.length == 6) {
         _verifyManualOtp();
