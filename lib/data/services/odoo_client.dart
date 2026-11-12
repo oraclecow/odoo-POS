@@ -15,6 +15,17 @@ import '../models/order.dart';
 export '../../core/config/app_mode.dart';
 export '../../core/models/odoo_pos_models.dart';
 
+/// Disambiguated price map keeping variant product_id and product_tmpl_id in separate namespaces
+/// to prevent ID collisions across Odoo tables.
+class PricelistPriceMap {
+  final Map<int, int> byProductId = {};
+  final Map<int, int> byTemplateId = {};
+
+  int? getPrice(int productId, int? templateId) {
+    return byProductId[productId] ?? (templateId != null ? byTemplateId[templateId] : null);
+  }
+}
+
 class OdooClient {
   String baseUrl;
   String database;
@@ -811,8 +822,11 @@ class OdooClient {
   }
 
   // Fetch Pricelist Mapping for Grab (15) and Shopee (16) in F&B mode
-  Future<Map<int, Map<int, int>>> fetchPricelistMaps() async {
-    final map = <int, Map<int, int>>{15: {}, 16: {}};
+  Future<Map<int, PricelistPriceMap>> fetchPricelistMaps() async {
+    final map = <int, PricelistPriceMap>{
+      15: PricelistPriceMap(),
+      16: PricelistPriceMap(),
+    };
     if (profile.isRetail) return map;
     try {
       final items = await executeKw(
@@ -825,7 +839,7 @@ class OdooClient {
         ],
         {
           'fields': ['pricelist_id', 'product_tmpl_id', 'product_id', 'fixed_price'],
-          'limit': 1000,
+          'limit': 1500,
         },
       ) as List<dynamic>;
 
@@ -838,10 +852,10 @@ class OdooClient {
 
         if (prodRaw is List && prodRaw.isNotEmpty) {
           final pid = prodRaw[0] as int;
-          map[plId]?[pid] = price;
+          map[plId]?.byProductId[pid] = price;
         } else if (tmplRaw is List && tmplRaw.isNotEmpty) {
           final tid = tmplRaw[0] as int;
-          map[plId]?[tid] = price;
+          map[plId]?.byTemplateId[tid] = price;
         }
       }
     } catch (e) {
@@ -946,8 +960,8 @@ class OdooClient {
   Future<List<JuiceProduct>> fetchPosProducts() async {
     final catMap = await fetchCategoryMap();
     final pricelists = await fetchPricelistMaps();
-    final grabMap = pricelists[15] ?? {};
-    final shopeeMap = pricelists[16] ?? {};
+    final grabPrices = pricelists[15] ?? PricelistPriceMap();
+    final shopeePrices = pricelists[16] ?? PricelistPriceMap();
 
     // Check phantom / kit BOMs so we do not show stock for kits
     final kitProductIds = <int>{};
@@ -1052,8 +1066,8 @@ class OdooClient {
       final isKit = kitProductIds.contains(id) || (tmplId != null && kitTmplIds.contains(tmplId));
       final hasImage = tmplId != null && tmplIdsWithImage.contains(tmplId);
 
-      final grabPrice = grabMap[id] ?? (tmplId != null ? grabMap[tmplId] : null);
-      final shopeePrice = shopeeMap[id] ?? (tmplId != null ? shopeeMap[tmplId] : null);
+      final grabPrice = grabPrices.getPrice(id, tmplId);
+      final shopeePrice = shopeePrices.getPrice(id, tmplId);
 
       String? category;
       for (final cid in categIds) {

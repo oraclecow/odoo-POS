@@ -27,7 +27,9 @@ class OrderChannel {
       case OrderChannelType.dineIn:
         return '🍽️ Dine In';
       case OrderChannelType.takeAway:
-        return '🥡 Take Away';
+        return deliveryPin != null && deliveryPin!.trim().isNotEmpty
+            ? '🥡 Take Away (${deliveryPin!.trim()})'
+            : '🥡 Take Away';
       case OrderChannelType.grabFood:
         return '🟢 GrabFood #${deliveryPin ?? "----"}';
       case OrderChannelType.shopeeFood:
@@ -43,7 +45,9 @@ class OrderChannel {
       case OrderChannelType.dineIn:
         return 'Dine In';
       case OrderChannelType.takeAway:
-        return 'Take Away';
+        return deliveryPin != null && deliveryPin!.trim().isNotEmpty
+            ? 'Take Away (${deliveryPin!.trim()})'
+            : 'Take Away';
       case OrderChannelType.grabFood:
         return 'GrabFood #${deliveryPin ?? "----"}';
       case OrderChannelType.shopeeFood:

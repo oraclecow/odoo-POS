@@ -816,6 +816,10 @@ class OrderTicketPanel extends ConsumerWidget {
                               final completedTotal = controller.total;
                               final completedCustomer = controller.customer;
                               final completedChannelName = controller.channel.cleanDisplayName;
+                              final completedDeliveryPin = controller.channel.deliveryPin;
+                              final effectiveCustomerName = completedCustomer?.name ??
+                                  (completedDeliveryPin != null && completedDeliveryPin.trim().isNotEmpty ? completedDeliveryPin.trim() : null) ??
+                                  (completedChannelName.toLowerCase().contains('grab') || completedChannelName.toLowerCase().contains('shopee') ? completedChannelName : null);
                               final completedNote = controller.orderNote;
                               final enableKitchenSlip = controller.guardrails.enableKitchenSlip;
                               final isFnbMode = controller.businessMode.isFnb;
@@ -938,7 +942,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                             trackingNumber: trackingNumber,
                                             items: completedItems,
                                             channelName: completedChannelName,
-                                            customerName: completedCustomer?.name ?? (completedChannelName.toLowerCase().contains('grab') || completedChannelName.toLowerCase().contains('shopee') ? completedChannelName : null),
+                                            customerName: effectiveCustomerName,
                                             note: completedNote,
                                             cashierName: cashierName,
                                           );
@@ -1013,7 +1017,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                       trackingNumber: trackingNumber,
                                       items: completedItems,
                                       channelName: completedChannelName,
-                                      customerName: completedCustomer?.name ?? (completedChannelName.toLowerCase().contains('grab') || completedChannelName.toLowerCase().contains('shopee') ? completedChannelName : null),
+                                      customerName: effectiveCustomerName,
                                       note: completedNote,
                                       cashierName: cashierName,
                                     );
