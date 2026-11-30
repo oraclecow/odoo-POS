@@ -379,6 +379,8 @@ class PosController extends ChangeNotifier {
     Iterable<JuiceProduct> prods = _allProducts;
     if (_selectedCategory.isNotEmpty && _selectedCategory != 'Semua' && _selectedCategory != 'Arawali Store') {
       prods = prods.where((p) => p.category == _selectedCategory);
+    } else {
+      prods = prods.where((p) => !p.isReward && p.category.toLowerCase() != 'point reward');
     }
     if (_searchQuery.isNotEmpty) {
       prods = prods.where((p) =>
@@ -420,8 +422,22 @@ class PosController extends ChangeNotifier {
 
   void setRedeemedPoints(int points) {
     final maxPts = customer != null ? customer!.points.toInt() : points;
-    final maxAllowed = subtotal > 0 ? (maxPts < subtotal ? maxPts : subtotal) : 0;
-    currentOrder.redeemedPoints = points.clamp(0, maxAllowed);
+    currentOrder.redeemedPoints = points.clamp(0, maxPts);
+    notifyListeners();
+  }
+
+  void addRewardItem(JuiceProduct product, int pointsCost, [int qty = 1]) {
+    final lineId = 'reward_${product.id}_${DateTime.now().millisecondsSinceEpoch}';
+    currentOrder.items.add(CartItem(
+      lineId: lineId,
+      product: product.copyWith(price: 0, isPointReward: true, requiredPoints: pointsCost),
+      modifiers: const SelectedModifiers(),
+      quantity: qty,
+      customUnitPrice: 0,
+      isRewardItem: true,
+      rewardPoints: pointsCost,
+      note: 'Hadiah Tukar Poin ($pointsCost Pts)',
+    ));
     notifyListeners();
   }
 

@@ -814,7 +814,15 @@ class OrderTicketPanel extends ConsumerWidget {
                             if (paymentResult != null && context.mounted) {
                               final completedItems = List<CartItem>.from(controller.cartItems);
                               final completedTotal = controller.total;
-                              final completedCustomer = controller.customer;
+                              final rawCustomer = controller.customer;
+                              final earnedPts = completedTotal >= 25000 ? (completedTotal ~/ 25000) : 0;
+                              final refundReversedPts = completedTotal <= -25000 ? ((-completedTotal) ~/ 25000) : 0;
+                              final usedPts = (savedRedeemedPts > 0 ? savedRedeemedPts : savedPointsDisc) + refundReversedPts;
+                              final completedCustomer = rawCustomer != null
+                                  ? rawCustomer.copyWith(
+                                      points: (rawCustomer.points.round() + earnedPts - usedPts).clamp(0, 999999999).toDouble(),
+                                    )
+                                  : null;
                               final completedChannelName = controller.channel.cleanDisplayName;
                               final completedDeliveryPin = controller.channel.deliveryPin;
                               final effectiveCustomerName = completedCustomer?.name ??

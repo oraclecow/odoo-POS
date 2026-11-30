@@ -897,7 +897,7 @@ class OdooClient {
       domain.add(['id', 'in', allowedCatIds]);
     } else if (profile.companyId == 1) {
       // Hard safeguard: Never include PAJ drink categories in Arawali
-      domain.add(['id', '=', 5]); // Category 5 is 'Arawali Store'
+      domain.add(['id', 'in', [5, 42]]); // Category 5 is 'Arawali Store', 42 is 'Point Reward'
     }
 
     final result = await executeKw(
@@ -949,7 +949,11 @@ class OdooClient {
     });
 
     for (final c in nonZeroCats) {
-      if (c != 'Semua' && c != 'Arawali Store' && !categories.contains(c)) {
+      if (c != 'Semua' &&
+          c != 'Arawali Store' &&
+          c.toLowerCase() != 'point reward' &&
+          !c.toLowerCase().contains('hadiah') &&
+          !categories.contains(c)) {
         categories.add(c);
       }
     }
@@ -995,7 +999,7 @@ class OdooClient {
       ];
       if (profile.companyId == 1) {
         tmplDomain.add(['company_id', 'in', [false, 1]]);
-        tmplDomain.add(['pos_categ_ids', 'in', [5]]);
+        tmplDomain.add(['pos_categ_ids', 'in', [5, 42]]);
       } else {
         tmplDomain.add(['company_id', 'in', [false, profile.companyId]]);
       }
@@ -1012,15 +1016,47 @@ class OdooClient {
       debugPrint('product.template image check note: $e');
     }
 
+    // Fetch active loyalty rewards (Program 3 'Olsera Legacy Points') for point calibration
+    final rewardPointsMap = <int, int>{};
+    if (profile.companyId == 1) {
+      try {
+        final rewards = await executeKw(
+          'loyalty.reward',
+          'search_read',
+          [
+            [
+              ['program_id', '=', 3],
+              ['active', '=', true],
+            ]
+          ],
+          {
+            'fields': ['id', 'reward_product_id', 'required_points'],
+            'limit': 500,
+          },
+        ) as List<dynamic>;
+
+        for (final r in rewards) {
+          final pRaw = r['reward_product_id'];
+          if (pRaw is List && pRaw.isNotEmpty) {
+            final pid = pRaw[0] as int;
+            final pts = ((r['required_points'] as num?) ?? 0).toInt();
+            if (pts > 0) rewardPointsMap[pid] = pts;
+          }
+        }
+      } catch (e) {
+        debugPrint('[OdooClient] Note: error fetching loyalty rewards: $e');
+      }
+    }
+
     final productDomain = <dynamic>[
       ['available_in_pos', '=', true],
       ['name', 'not ilike', 'ARCHIVED'],
     ];
 
     if (profile.companyId == 1) {
-      // Arawali retail catalog: Arawali products (company 1) and global/shared items (company false) in Arawali Store category
+      // Arawali retail catalog: Arawali products (company 1) and global/shared items (company false) in Arawali Store and Point Reward categories
       productDomain.add(['company_id', 'in', [false, 1]]);
-      productDomain.add(['pos_categ_ids', 'in', [5]]);
+      productDomain.add(['pos_categ_ids', 'in', [5, 42]]);
     } else {
       productDomain.add(['company_id', 'in', [false, profile.companyId]]);
     }
@@ -1092,6 +1128,13 @@ class OdooClient {
               lowerCat.contains('protein') ||
               lowerCat.contains('smoothie'));
 
+      final isPointReward = categIds.contains(42) ||
+          category.toLowerCase() == 'point reward' ||
+          category.toLowerCase().contains('hadiah') ||
+          rewardPointsMap.containsKey(id);
+      final reqPoints = rewardPointsMap[id] ??
+          (isPointReward && price > 0 ? (price / 100).round() : (isPointReward ? 100 : null));
+
       products.add(JuiceProduct(
         id: id,
         name: name,
@@ -1103,14 +1146,20 @@ class OdooClient {
         uomName: uomName,
         qtyAvailable: qtyAvailable,
         isKit: isKit,
-        icon: profile.isRetail ? Icons.shopping_basket_outlined : _mapProductIcon(name),
-        themeColor: profile.isRetail ? const Color(0xFF1E88E5) : _mapProductColor(name),
+        icon: isPointReward
+            ? Icons.card_giftcard_rounded
+            : (profile.isRetail ? Icons.shopping_basket_outlined : _mapProductIcon(name)),
+        themeColor: isPointReward
+            ? const Color(0xFFD97706)
+            : (profile.isRetail ? const Color(0xFF1E88E5) : _mapProductColor(name)),
         requiresModifier: requiresModifier,
         grabPrice: grabPrice,
         shopeePrice: shopeePrice,
         writeDate: writeDate,
         productTmplId: tmplId,
         hasImage: hasImage,
+        requiredPoints: reqPoints,
+        isPointReward: isPointReward,
       ));
     }
     return products;
@@ -1199,7 +1248,7 @@ class OdooClient {
         final cards = await executeKw(
           'loyalty.card',
           'search_read',
-          [[['partner_id', 'in', partnerIds]]],
+          [[['partner_id', 'in', partnerIds], ['program_id', '=', 3]]],
           {
             'fields': ['partner_id', 'points', 'code'],
           },
@@ -1209,7 +1258,7 @@ class OdooClient {
           final pidList = c['partner_id'];
           if (pidList is List && pidList.isNotEmpty) {
             final pid = pidList[0] as int;
-            final pts = (c['points'] as num?)?.toDouble() ?? 0.0;
+            final pts = ((c['points'] as num?)?.toDouble() ?? 0.0).roundToDouble();
             pointsMap[pid] = (pointsMap[pid] ?? 0.0) + pts;
           }
         }
@@ -1285,6 +1334,24 @@ class OdooClient {
       final newId = res is int ? res : (res is List ? res.first as int : 0);
       if (newId <= 0) {
         throw Exception('Gagal membuat member di Odoo: respons ID tidak valid ($res)');
+      }
+
+      // Automatically provision a loyalty card in Program 3 (Olsera Legacy Points)
+      try {
+        await executeKw(
+          'loyalty.card',
+          'create',
+          [
+            {
+              'program_id': 3,
+              'partner_id': newId,
+              'points': 0.0,
+            }
+          ],
+          {},
+        );
+      } catch (cardErr) {
+        debugPrint('createCustomer loyalty.card init note: $cardErr');
       }
 
       return Customer(
@@ -1534,29 +1601,70 @@ class OdooClient {
     ];
 
     final result = await executeKw('pos.order', 'sync_from_ui', [orderPayload]);
+    final submission = PosOrderSubmissionResult.fromSyncResult(result);
 
-    // Update customer loyalty card point balance in Odoo if points were redeemed
-    if (pointsDiscount > 0 && partnerId != null) {
-      try {
-        final cards = await executeKw(
-          'loyalty.card',
-          'search_read',
-          [[['partner_id', '=', partnerId], ['program_id', '=', 3]]],
-          {'fields': ['id', 'points'], 'limit': 1},
-        ) as List<dynamic>;
-        if (cards.isNotEmpty) {
-          final cardId = cards[0]['id'] as int;
-          final currentPts = (cards[0]['points'] as num?)?.toDouble() ?? 0.0;
-          final ptsToDeduct = (redeemedPoints > 0 ? redeemedPoints : pointsDiscount).toDouble();
-          final newPts = (currentPts - ptsToDeduct).clamp(0.0, double.infinity);
-          await executeKw('loyalty.card', 'write', [[cardId], {'points': newPts}]);
+    // Update customer loyalty card point balance in Odoo (whole integer points: 1 pt per Rp 25.000)
+    if (partnerId != null) {
+      final int earnedPts = totalAmount >= 25000 ? (totalAmount ~/ 25000) : 0;
+      final int refundReversedPts = totalAmount <= -25000 ? ((-totalAmount) ~/ 25000) : 0;
+      final int redeemedPts = redeemedPoints > 0 ? redeemedPoints : (pointsDiscount > 0 ? pointsDiscount : 0);
+      final int totalUsedPts = redeemedPts + refundReversedPts;
+
+      if (earnedPts > 0 || totalUsedPts > 0) {
+        try {
+          final cards = await executeKw(
+            'loyalty.card',
+            'search_read',
+            [[['partner_id', '=', partnerId], ['program_id', '=', 3]]],
+            {'fields': ['id', 'points'], 'limit': 1},
+          ) as List<dynamic>;
+
+          int cardId = 0;
+          if (cards.isNotEmpty) {
+            cardId = cards[0]['id'] as int;
+            final currentPts = ((cards[0]['points'] as num?)?.toDouble() ?? 0.0).round();
+            final newPts = (currentPts + earnedPts - totalUsedPts).clamp(0, 999999999);
+            await executeKw('loyalty.card', 'write', [[cardId], {'points': newPts.toDouble()}]);
+          } else {
+            final newPts = (earnedPts - totalUsedPts).clamp(0, 999999999);
+            final created = await executeKw(
+              'loyalty.card',
+              'create',
+              [
+                {
+                  'program_id': 3,
+                  'partner_id': partnerId,
+                  'points': newPts.toDouble(),
+                }
+              ],
+            );
+            cardId = created is int ? created : (created is List && created.isNotEmpty ? created.first as int : 0);
+          }
+
+          if (cardId > 0) {
+            try {
+              final orderLabel = submission.name ?? submission.posReference ?? finalOrderUuid;
+              await executeKw('loyalty.history', 'create', [
+                {
+                  'card_id': cardId,
+                  'description': 'Onsite $orderLabel',
+                  'issued': earnedPts.toDouble(),
+                  'used': totalUsedPts.toDouble(),
+                  'order_model': 'pos.order',
+                  if (submission.id != null) 'order_id': submission.id,
+                }
+              ]);
+            } catch (histErr) {
+              debugPrint('Note: loyalty.history create note: $histErr');
+            }
+          }
+        } catch (e) {
+          debugPrint('Note: Error updating loyalty card balance in Odoo: $e');
         }
-      } catch (e) {
-        debugPrint('Note: Error updating loyalty card balance in Odoo: $e');
       }
     }
 
-    return PosOrderSubmissionResult.fromSyncResult(result);
+    return submission;
   }
 
   // Submit Cash In / Cash Out drawer move directly to Odoo 19 pos.session

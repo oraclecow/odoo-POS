@@ -583,57 +583,86 @@ class _CustomerKeypadDialogState extends State<CustomerKeypadDialog> with Single
     }
 
     final availablePoints = _activeCustomer!.points.toInt();
-    final cartSubtotal = widget.posController?.subtotal ?? 0;
-    final redeemedPoints = widget.posController?.redeemedPoints ?? 0;
-    final maxRedeemable = availablePoints < cartSubtotal ? availablePoints : cartSubtotal;
+    final currentOrderRedeemed = widget.posController?.redeemedPoints ?? 0;
+    final remainingPoints = (availablePoints - currentOrderRedeemed).clamp(0, availablePoints);
 
-    // Filter products for point trade catalogue
+    // Strictly filter products for Point Reward category only
     final allProducts = widget.repository.getProducts();
     final rewardProducts = allProducts.where((p) {
+      final isReward = p.isReward ||
+          p.category.toLowerCase() == 'point reward' ||
+          p.category.toLowerCase().contains('hadiah');
+      if (!isReward) return false;
       if (_rewardSearchQuery.isEmpty) return true;
-      return p.name.toLowerCase().contains(_rewardSearchQuery.toLowerCase()) ||
-          p.category.toLowerCase().contains(_rewardSearchQuery.toLowerCase());
+      final q = _rewardSearchQuery.toLowerCase();
+      return p.name.toLowerCase().contains(q) ||
+          (p.defaultCode != null && p.defaultCode!.toLowerCase().contains(q)) ||
+          (p.barcode != null && p.barcode!.toLowerCase().contains(q));
     }).toList();
+
+    // Sort rewards by requiredPoints ascending, then name
+    rewardProducts.sort((a, b) {
+      final ptsA = a.requiredPoints ?? 100;
+      final ptsB = b.requiredPoints ?? 100;
+      if (ptsA != ptsB) return ptsA.compareTo(ptsB);
+      return a.name.compareTo(b.name);
+    });
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Member Points Balance Card
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: AppColors.deepSlate,
             borderRadius: BorderRadius.circular(12),
+            boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 2))],
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Member: ${_activeCustomer!.name}',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13.5),
-                  ),
-                  const SizedBox(height: 2),
-                  const Text(
-                    '1 Poin Loyalty = Rp 1 Potongan',
-                    style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11),
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.stars_rounded, size: 18, color: AppColors.sunYellow),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Member: ${_activeCustomer!.name}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      currentOrderRedeemed > 0
+                          ? 'Total Saldo: $availablePoints Pts  •  Terpakai: $currentOrderRedeemed Pts'
+                          : 'Saldo Loyalty: $availablePoints Pts (${_activeCustomer!.phone})',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 11.5),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 10),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
-                  color: AppColors.sunYellow,
+                  color: remainingPoints > 0 ? AppColors.sunYellow : Colors.grey.shade400,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.stars_rounded, size: 16, color: AppColors.pitchBlack),
-                    const SizedBox(width: 4),
+                    const Icon(Icons.wallet_rounded, size: 16, color: AppColors.pitchBlack),
+                    const SizedBox(width: 5),
                     Text(
-                      '$availablePoints Pts',
+                      'Sisa: $remainingPoints Pts',
                       style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13, color: AppColors.pitchBlack),
                     ),
                   ],
@@ -642,117 +671,49 @@ class _CustomerKeypadDialogState extends State<CustomerKeypadDialog> with Single
             ],
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
 
-        // Section 1: Potongan Poin Belanja Langsung (1 pt = Rp 1)
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFEFCE8),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: Colors.amber.shade300),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.discount_rounded, size: 16, color: Colors.amber),
-                      SizedBox(width: 6),
-                      Text(
-                        'Tukar Poin ke Potongan Belanja Langsung',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5, color: Color(0xFF78350F)),
-                      ),
-                    ],
-                  ),
-                  if (redeemedPoints > 0)
-                    TextButton.icon(
-                      icon: const Icon(Icons.cancel_rounded, size: 14, color: Colors.red),
-                      label: const Text('Hapus Poin', style: TextStyle(color: Colors.red, fontSize: 11.5, fontWeight: FontWeight.bold)),
-                      onPressed: () {
-                        widget.posController?.clearRedeemedPoints();
-                        setState(() {});
-                      },
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              if (redeemedPoints > 0)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6.0),
-                  child: Text(
-                    'Sedang Aktif: -${_currency.format(redeemedPoints)} ($redeemedPoints Poin)',
-                    style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w900, fontSize: 12.5),
-                  ),
-                ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  for (final pts in [5000, 10000, 20000])
-                    if (availablePoints >= pts)
-                      OutlinedButton(
-                        onPressed: cartSubtotal <= 0
-                            ? null
-                            : () {
-                                final applyPts = pts <= maxRedeemable ? pts : maxRedeemable;
-                                widget.posController?.setRedeemedPoints(applyPts);
-                                setState(() {});
-                              },
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                        ),
-                        child: Text('Tukar $pts Pts (-${_currency.format(pts)})', style: const TextStyle(fontSize: 11.5)),
-                      ),
-                  if (maxRedeemable > 0)
-                    ElevatedButton.icon(
-                      onPressed: () {
-                        widget.posController?.setRedeemedPoints(maxRedeemable);
-                        setState(() {});
-                      },
-                      icon: const Icon(Icons.flash_on_rounded, size: 14),
-                      label: Text('Tukar Maksimal ($maxRedeemable Pts)'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.arawaliOrange,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        // Section 2: Menu / Items Hadiah Tukar Poin (Katalog Hadiah)
+        // Section: Menu Hadiah Tukar Poin (Katalog Hadiah)
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Row(
-              children: [
-                Icon(Icons.card_giftcard_rounded, size: 16, color: AppColors.arawaliRed),
-                SizedBox(width: 6),
-                Text(
-                  'Menu & Produk yang Bisa Ditukar Poin',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: AppColors.textPrimary),
-                ),
-              ],
+            Expanded(
+              child: Row(
+                children: [
+                  const Icon(Icons.card_giftcard_rounded, size: 18, color: AppColors.arawaliRed),
+                  const SizedBox(width: 6),
+                  const Flexible(
+                    child: Text(
+                      'Katalog Hadiah Tukar Poin',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5, color: AppColors.textPrimary),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: Text(
+                      '${rewardProducts.length} Pilihan Hadiah',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppColors.textSecondary),
+                    ),
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(width: 10),
             SizedBox(
               width: 180,
-              height: 32,
+              height: 34,
               child: TextField(
                 decoration: InputDecoration(
-                  hintText: 'Cari menu hadiah...',
-                  hintStyle: const TextStyle(fontSize: 11),
-                  prefixIcon: const Icon(Icons.search_rounded, size: 14),
+                  hintText: 'Cari barang hadiah...',
+                  hintStyle: const TextStyle(fontSize: 11.5),
+                  prefixIcon: const Icon(Icons.search_rounded, size: 15),
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
@@ -764,35 +725,48 @@ class _CustomerKeypadDialogState extends State<CustomerKeypadDialog> with Single
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
 
         // Rewards Catalog List
         Expanded(
           child: rewardProducts.isEmpty
-              ? const Center(
-                  child: Text('Tidak ada produk hadiah ditemukan', style: TextStyle(color: Colors.grey, fontSize: 12)),
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.inventory_2_outlined, size: 40, color: Colors.grey.shade400),
+                      const SizedBox(height: 8),
+                      Text(
+                        _rewardSearchQuery.isEmpty
+                            ? 'Tidak ada produk hadiah dalam kategori Point Reward saat ini.'
+                            : 'Tidak ada hadiah yang cocok dengan "$_rewardSearchQuery".',
+                        style: const TextStyle(color: Colors.grey, fontSize: 12.5),
+                      ),
+                    ],
+                  ),
                 )
               : ListView.separated(
                   itemCount: rewardProducts.length,
                   separatorBuilder: (_, __) => const Divider(height: 1, color: AppColors.divider),
                   itemBuilder: (ctx, idx) {
                     final prod = rewardProducts[idx];
-                    final pointCost = prod.price; // 1 pt = Rp 1
-                    final canAfford = availablePoints >= pointCost && pointCost > 0;
+                    final pointCost = prod.requiredPoints ?? (prod.price > 0 ? (prod.price / 100).round() : 100);
+                    final hasStock = prod.stock > 0;
+                    final canAfford = remainingPoints >= pointCost && hasStock;
 
                     return ListTile(
                       dense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       leading: Container(
-                        width: 36,
-                        height: 36,
+                        width: 38,
+                        height: 38,
                         decoration: BoxDecoration(
                           color: canAfford ? Colors.amber.shade100 : Colors.grey.shade200,
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Icon(
-                          Icons.local_cafe_rounded,
-                          size: 18,
+                          Icons.card_giftcard_rounded,
+                          size: 20,
                           color: canAfford ? Colors.amber.shade900 : Colors.grey.shade500,
                         ),
                       ),
@@ -800,15 +774,42 @@ class _CustomerKeypadDialogState extends State<CustomerKeypadDialog> with Single
                         prod.name,
                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                       ),
-                      subtitle: Text(
-                        '${prod.category} • ${_currency.format(prod.price)}',
-                        style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                      subtitle: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: hasStock ? Colors.green.shade50 : Colors.red.shade50,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: hasStock ? Colors.green.shade300 : Colors.red.shade300,
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              hasStock ? 'Stok: ${prod.stock}' : 'Stok Kosong',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
+                                color: hasStock ? Colors.green.shade800 : Colors.red.shade700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Kategori: ${prod.category}',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
+                            ),
+                          ),
+                        ],
                       ),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                             decoration: BoxDecoration(
                               color: canAfford ? Colors.amber.shade50 : Colors.grey.shade100,
                               borderRadius: BorderRadius.circular(8),
@@ -819,41 +820,37 @@ class _CustomerKeypadDialogState extends State<CustomerKeypadDialog> with Single
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.stars_rounded, size: 13, color: canAfford ? Colors.amber.shade800 : Colors.grey),
+                                Icon(Icons.stars_rounded, size: 14, color: canAfford ? Colors.amber.shade800 : Colors.grey),
                                 const SizedBox(width: 4),
                                 Text(
                                   '$pointCost Pts',
                                   style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w900,
                                     color: canAfford ? Colors.amber.shade900 : Colors.grey.shade600,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(
                               backgroundColor: canAfford ? AppColors.deepSlate : Colors.grey.shade300,
                               foregroundColor: canAfford ? Colors.white : Colors.grey.shade600,
                               elevation: canAfford ? 1 : 0,
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: const Size(60, 32),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              minimumSize: const Size(64, 34),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
                             onPressed: canAfford
                                 ? () {
-                                    // 1. Add item to cart
-                                    widget.posController?.addProductDirectly(prod, 1);
-                                    // 2. Add points discount for this item
-                                    final currentPts = widget.posController?.redeemedPoints ?? 0;
-                                    widget.posController?.setRedeemedPoints(currentPts + pointCost);
+                                    widget.posController?.addRewardItem(prod, pointCost, 1);
                                     setState(() {});
 
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                        content: Text('Berhasil menukarkan "${prod.name}" dengan $pointCost poin!'),
+                                        content: Text('Hadiah "${prod.name}" ($pointCost Pts) berhasil ditambahkan ke keranjang!'),
                                         duration: const Duration(seconds: 2),
                                         backgroundColor: Colors.green.shade800,
                                       ),
@@ -861,7 +858,9 @@ class _CustomerKeypadDialogState extends State<CustomerKeypadDialog> with Single
                                   }
                                 : null,
                             child: Text(
-                              canAfford ? 'Tukar' : 'Kurang',
+                              !hasStock
+                                  ? 'Habis'
+                                  : (remainingPoints < pointCost ? 'Poin Kurang' : 'Tukar Hadiah'),
                               style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
                             ),
                           ),

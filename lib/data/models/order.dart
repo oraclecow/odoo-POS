@@ -64,6 +64,8 @@ class CartItem {
   String? note;
   double? discountPercent;
   int? customUnitPrice;
+  final bool isRewardItem;
+  final int rewardPoints;
 
   CartItem({
     required this.lineId,
@@ -73,6 +75,8 @@ class CartItem {
     this.note,
     this.discountPercent,
     this.customUnitPrice,
+    this.isRewardItem = false,
+    this.rewardPoints = 0,
   });
 
   int get baseUnitPrice => customUnitPrice ?? product.price;
@@ -108,6 +112,8 @@ class CartItem {
     bool clearDiscount = false,
     int? customUnitPrice,
     bool resetCustomPrice = false,
+    bool? isRewardItem,
+    int? rewardPoints,
   }) {
     return CartItem(
       lineId: lineId,
@@ -117,6 +123,8 @@ class CartItem {
       note: clearNote ? null : (note ?? this.note),
       discountPercent: clearDiscount ? null : (discountPercent ?? this.discountPercent),
       customUnitPrice: resetCustomPrice ? null : (customUnitPrice ?? this.customUnitPrice),
+      isRewardItem: isRewardItem ?? this.isRewardItem,
+      rewardPoints: rewardPoints ?? this.rewardPoints,
     );
   }
 }

@@ -90,8 +90,13 @@ class CustomerReceiptTemplate {
     // 2. Metadata Block
     final dateStr = DateFormat('dd/MM/yy HH:mm').format(DateTime.now());
     final effectiveCashier = cashierName?.isNotEmpty == true ? cashierName! : 'Kasir';
+    final int earnedPts = (customer != null && totalAmount >= 25000) ? (totalAmount ~/ 25000) : 0;
+    final int usedPts = redeemedPoints > 0 ? redeemedPoints : (pointsDiscount > 0 ? pointsDiscount : 0);
+    final String pointsDeltaSuffix = earnedPts > 0
+        ? ' (+$earnedPts)'
+        : (usedPts > 0 ? ' (-$usedPts)' : '');
     final customerDisplay = customer != null
-        ? '${customer.name}${customer.points > 0 && cfg.showLoyaltyPoints ? " (${customer.points.toInt()} Poin)" : ""}'
+        ? '${customer.name}${(customer.points > 0 || earnedPts > 0) && cfg.showLoyaltyPoints ? " (${customer.points.toInt()} Poin)$pointsDeltaSuffix" : ""}'
         : 'Umum';
     final orderDisplay = posReference?.isNotEmpty == true
         ? posReference!
