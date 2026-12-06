@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/config/local_config_reader_stub.dart'
+    if (dart.library.io) '../../core/config/local_config_reader_io.dart';
 import '../core/app_colors.dart';
+import 'pos_refund_approval_dialog.dart';
 
 class AdminPinDialog extends StatefulWidget {
   final String title;
@@ -32,13 +35,38 @@ class AdminPinDialog extends StatefulWidget {
     return result ?? false;
   }
 
+  /// Dynamic Super Admin approval for POS refunds via AraRestock App
+  static Future<bool> verifyRefundApproval(
+    BuildContext context, {
+    required String orderRef,
+    required double amount,
+    required List<Map<String, dynamic>> items,
+    required String cashierName,
+    String? posConfigName,
+    int? posSessionId,
+    String? reason,
+    List<String>? allowedEmergencyPins,
+  }) =>
+      PosRefundApprovalDialog.verify(
+        context,
+        orderRef: orderRef,
+        amount: amount,
+        items: items,
+        cashierName: cashierName,
+        posConfigName: posConfigName,
+        posSessionId: posSessionId,
+        reason: reason,
+        allowedEmergencyPins: allowedEmergencyPins,
+      );
+
   @override
   State<AdminPinDialog> createState() => _AdminPinDialogState();
 }
 
 class _AdminPinDialogState extends State<AdminPinDialog> {
   String _enteredPin = '';
-  String _actualPin = '1234';
+  String _actualPin =
+      readLocalPosConfigSync()['admin_pin']?.toString() ?? '1234';
   bool _isError = false;
   String _errorMessage = '';
 
@@ -52,14 +80,22 @@ class _AdminPinDialogState extends State<AdminPinDialog> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final pin = prefs.getString('admin_pin');
-      if (pin != null && pin.isNotEmpty) {
+      final localPin = readLocalPosConfigSync()['admin_pin']?.toString();
+      if (pin != null && pin.isNotEmpty && pin != '1234') {
         setState(() => _actualPin = pin);
+      } else if (localPin != null && localPin.isNotEmpty) {
+        setState(() => _actualPin = localPin);
       }
     } catch (_) {}
   }
 
   List<String> get _allValidPins {
-    final list = <String>{_actualPin, '1234'};
+    final localPin = readLocalPosConfigSync()['admin_pin']?.toString();
+    final list = <String>{
+      _actualPin,
+      if (localPin != null && localPin.isNotEmpty) localPin,
+      '1234',
+    };
     if (widget.allowedPins != null) {
       list.addAll(widget.allowedPins!.where((p) => p.isNotEmpty));
     }
@@ -67,7 +103,8 @@ class _AdminPinDialogState extends State<AdminPinDialog> {
   }
 
   void _onKeyPress(String digit) {
-    if (_enteredPin.length < 6) {
+    final maxValidLength = _allValidPins.fold<int>(_actualPin.length, (max, p) => p.length > max ? p.length : max);
+    if (_enteredPin.length < maxValidLength) {
       setState(() {
         _isError = false;
         _enteredPin += digit;
@@ -78,14 +115,8 @@ class _AdminPinDialogState extends State<AdminPinDialog> {
         return;
       }
 
-      if (_enteredPin.length >= 6) {
+      if (_enteredPin.length >= maxValidLength) {
         _validate();
-      } else if (_enteredPin.length == _actualPin.length && _enteredPin.length >= 4) {
-        // If length reached and it's not valid yet, only trigger error if no valid pin has longer length
-        final maxValidLength = _allValidPins.fold<int>(4, (max, p) => p.length > max ? p.length : max);
-        if (_enteredPin.length >= maxValidLength) {
-          _validate();
-        }
       }
     }
   }

@@ -1,13 +1,15 @@
 {
-  "version_code": 3,
-  "version_name": "1.0.2",
-  "web_version": "1.0.2",
+  "version_code": 10,
+  "version_name": "3.0.0",
+  "web_version": "3.0.0",
   "apk_url": "/app-release.apk",
-  "release_date": "2026-10-12",
+  "windows_zip_url": "/paj_pos_windows.zip",
+  "linux_tar_url": "/AraPOS_Modular_Linux_x64.tar.gz",
+  "release_date": "2026-11-12",
   "release_notes": [
-    "Initial Open Odoo POS Release",
-    "Modular receipt templates driven by receipt_config.json (optional standard Odoo format)",
-    "Added on-screen logo branding on order tickets and dialogs",
-    "Full English translation of all POS cashier dialogs"
+    "Unified Odoo POS v3.0.0 (Retail & FnB in single codebase)",
+    "Dynamic business mode toggle in settings (Slate & Solar vs Emerald)",
+    "Human-centric kitchen receipt with prominent Customer Name shoutout",
+    "Configurable petty cash quick reasons and nominal templates"
   ]
 }

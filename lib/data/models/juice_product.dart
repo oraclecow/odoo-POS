@@ -19,6 +19,8 @@ class JuiceProduct {
   final String? writeDate;
   final int? productTmplId;
   final bool hasImage;
+  final int? requiredPoints;
+  final bool isPointReward;
 
   const JuiceProduct({
     required this.id,
@@ -39,7 +41,15 @@ class JuiceProduct {
     this.writeDate,
     this.productTmplId,
     this.hasImage = false,
+    this.requiredPoints,
+    this.isPointReward = false,
   });
+
+  bool get isReward =>
+      isPointReward ||
+      category.toLowerCase() == 'point reward' ||
+      category.toLowerCase().contains('hadiah') ||
+      (requiredPoints != null && requiredPoints! > 0);
 
   int getPriceForChannel(dynamic channelType) {
     final typeStr = channelType.toString();
@@ -81,6 +91,8 @@ class JuiceProduct {
     String? writeDate,
     int? productTmplId,
     bool? hasImage,
+    int? requiredPoints,
+    bool? isPointReward,
   }) {
     return JuiceProduct(
       id: id ?? this.id,
@@ -101,6 +113,8 @@ class JuiceProduct {
       writeDate: writeDate ?? this.writeDate,
       productTmplId: productTmplId ?? this.productTmplId,
       hasImage: hasImage ?? this.hasImage,
+      requiredPoints: requiredPoints ?? this.requiredPoints,
+      isPointReward: isPointReward ?? this.isPointReward,
     );
   }
 }

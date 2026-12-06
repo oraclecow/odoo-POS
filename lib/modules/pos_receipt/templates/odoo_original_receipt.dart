@@ -28,7 +28,7 @@ class OdooOriginalReceiptTemplate {
     String? trackingNumber,
     Customer? customer,
     String? cashierName,
-    String storeName = 'STORE POS',
+    String storeName = 'ARAWALI',
   }) {
     final doc = EscPosBuilder(cols: cols);
     final meta = config.odooMeta;
@@ -60,8 +60,11 @@ class OdooOriginalReceiptTemplate {
     }
     if (customer != null) {
       doc.centerLine("Customer: ${customer.name}");
-      if (customer.points > 0 && config.customerReceipt.showLoyaltyPoints) {
-        doc.centerLine("Loyalty Points: ${customer.points.toInt()}");
+      final int earnedPts = totalAmount >= 25000 ? (totalAmount ~/ 25000) : 0;
+      final int usedPts = redeemedPoints > 0 ? redeemedPoints : (pointsDiscount > 0 ? pointsDiscount : 0);
+      final String deltaStr = earnedPts > 0 ? ' (+$earnedPts)' : (usedPts > 0 ? ' (-$usedPts)' : '');
+      if ((customer.points > 0 || earnedPts > 0) && config.customerReceipt.showLoyaltyPoints) {
+        doc.centerLine("Loyalty Points: ${customer.points.toInt()} Poin$deltaStr");
       }
     }
     doc.divider();
@@ -72,7 +75,7 @@ class OdooOriginalReceiptTemplate {
       final prodTitle = isReturn ? '[REFUND] ${item.product.name}' : item.product.name;
       doc.leftLine(prodTitle);
       doc.row(
-        "  ${item.quantity} x ${_currency.format(item.unitPrice)}",
+        "  ${item.quantity} x ${_currency.format(item.originalUnitPrice)}",
         _currency.format(item.lineTotal),
       );
       if (item.discountPercent != null && item.discountPercent! > 0) {

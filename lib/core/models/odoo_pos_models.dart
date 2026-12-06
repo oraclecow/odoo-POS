@@ -1,4 +1,6 @@
 import '../config/app_mode.dart';
+import '../config/local_config_reader_stub.dart'
+    if (dart.library.io) '../config/local_config_reader_io.dart';
 
 class OdooCompanyProfile {
   final String displayName;
@@ -6,8 +8,6 @@ class OdooCompanyProfile {
   final String password;
   final int companyId;
   final int posConfigId;
-  final String receiptHeader;
-  final String receiptFooter;
   final PosBusinessMode mode;
   final WorkerUiGuardrails guardrails;
 
@@ -17,8 +17,6 @@ class OdooCompanyProfile {
     required this.password,
     required this.companyId,
     required this.posConfigId,
-    this.receiptHeader = 'Point of Sale Receipt',
-    this.receiptFooter = 'Thank you for your business!',
     this.mode = PosBusinessMode.retail,
     WorkerUiGuardrails? guardrails,
   }) : guardrails = guardrails ??
@@ -39,54 +37,98 @@ class OdooCompanyProfile {
   bool get isRetail => mode.isRetail;
   bool get isFnb => mode.isFnb;
 
-  static const OdooCompanyProfile defaultDemoProfile = OdooCompanyProfile(
-    displayName: 'Main Store POS',
-    login: 'admin',
-    password: '',
-    companyId: 1,
-    posConfigId: 1,
-    receiptHeader: 'Point of Sale Receipt',
-    receiptFooter: 'Thank you for your business!',
-    mode: PosBusinessMode.retail,
-  );
-
-  static const List<OdooCompanyProfile> availableProfiles = [
-    defaultDemoProfile,
-  ];
-
-  Map<String, dynamic> toMap() => {
-        'displayName': displayName,
-        'login': login,
-        'password': password,
-        'companyId': companyId,
-        'posConfigId': posConfigId,
-        'receiptHeader': receiptHeader,
-        'receiptFooter': receiptFooter,
-        'mode': mode.name,
-        'guardrails': guardrails.toJson(),
-      };
-
-  factory OdooCompanyProfile.fromMap(Map<String, dynamic> map) {
+  factory OdooCompanyProfile.fromJson(Map<String, dynamic> json) {
+    final compId = (json['company_id'] as num?)?.toInt() ?? 1;
     final parsedMode = PosBusinessMode.fromString(
-      (map['mode'] ?? 'retail').toString(),
+      json['mode']?.toString(),
+      companyId: compId,
     );
     return OdooCompanyProfile(
-      displayName: (map['displayName'] ?? map['display_name'] ?? 'Main Store POS').toString(),
-      login: (map['login'] ?? 'admin').toString(),
-      password: (map['password'] ?? '').toString(),
-      companyId: (map['companyId'] ?? map['company_id'] as num?)?.toInt() ?? 1,
-      posConfigId: (map['posConfigId'] ?? map['pos_config_id'] as num?)?.toInt() ?? 1,
-      receiptHeader: (map['receiptHeader'] ?? map['receipt_header'] ?? 'Point of Sale Receipt').toString(),
-      receiptFooter: (map['receiptFooter'] ?? map['receipt_footer'] ?? 'Thank you for your business!').toString(),
+      displayName: json['display_name']?.toString() ?? 'Store POS',
+      login: json['login']?.toString() ?? '',
+      password: json['password']?.toString() ?? '',
+      companyId: compId,
+      posConfigId: (json['pos_config_id'] as num?)?.toInt() ?? 1,
       mode: parsedMode,
-      guardrails: map['guardrails'] is Map<String, dynamic>
-          ? WorkerUiGuardrails.fromJson(map['guardrails'] as Map<String, dynamic>)
-          : null,
+      guardrails: json['guardrails'] is Map<String, dynamic>
+          ? WorkerUiGuardrails.fromJson(json['guardrails'] as Map<String, dynamic>, mode: parsedMode)
+          : WorkerUiGuardrails.forMode(parsedMode),
     );
   }
 
-  factory OdooCompanyProfile.fromJson(Map<String, dynamic> json) => OdooCompanyProfile.fromMap(json);
-  Map<String, dynamic> toJson() => toMap();
+  Map<String, dynamic> toJson() => {
+        'display_name': displayName,
+        'login': login,
+        'password': password,
+        'company_id': companyId,
+        'pos_config_id': posConfigId,
+        'mode': mode.code,
+        'guardrails': guardrails.toJson(),
+      };
+
+  static const List<OdooCompanyProfile> _defaultOpenSourceProfiles = [
+    OdooCompanyProfile(
+      displayName: '🏪 Retail Counter 1',
+      login: 'admin',
+      password: '',
+      companyId: 1,
+      posConfigId: 2,
+      mode: PosBusinessMode.retail,
+    ),
+    OdooCompanyProfile(
+      displayName: '🏪 Retail Counter 2',
+      login: 'admin',
+      password: '',
+      companyId: 1,
+      posConfigId: 1,
+      mode: PosBusinessMode.retail,
+    ),
+    OdooCompanyProfile(
+      displayName: '🥤 Cafe & FnB Counter 1',
+      login: 'admin',
+      password: '',
+      companyId: 6,
+      posConfigId: 14,
+      mode: PosBusinessMode.fnb,
+    ),
+    OdooCompanyProfile(
+      displayName: '🥤 Cafe & FnB Counter 2',
+      login: 'admin',
+      password: '',
+      companyId: 2,
+      posConfigId: 13,
+      mode: PosBusinessMode.fnb,
+    ),
+    OdooCompanyProfile(
+      displayName: '🥤 Cafe & FnB Counter 3',
+      login: 'admin',
+      password: '',
+      companyId: 7,
+      posConfigId: 15,
+      mode: PosBusinessMode.fnb,
+    ),
+    OdooCompanyProfile(
+      displayName: '🍞 Bakery Counter',
+      login: 'admin',
+      password: '',
+      companyId: 3,
+      posConfigId: 6,
+      mode: PosBusinessMode.fnb,
+    ),
+  ];
+
+  static List<OdooCompanyProfile> get availableProfiles {
+    final local = readLocalPosConfigSync();
+    final raw = local['profiles'];
+    if (raw is List && raw.isNotEmpty) {
+      final parsed = raw
+          .whereType<Map<String, dynamic>>()
+          .map(OdooCompanyProfile.fromJson)
+          .toList();
+      if (parsed.isNotEmpty) return parsed;
+    }
+    return _defaultOpenSourceProfiles;
+  }
 }
 
 class OdooOrderRecord {
@@ -217,14 +259,35 @@ class PosClosingControlData {
   factory PosClosingControlData.fromJson(Map<String, dynamic> json) {
     final orders = json['orders_details'] as Map<String, dynamic>? ?? {};
     final cash = json['default_cash_details'] as Map<String, dynamic>? ?? {};
-    final movesList = (cash['moves'] as List<dynamic>? ?? [])
+    final rawMovesList = (cash['moves'] as List<dynamic>? ?? [])
         .map((m) => m as Map<String, dynamic>)
         .toList();
+
+    // Filter out Odoo's auto-generated closing difference / session summary statement lines
+    // so that retries or refreshes during closing never mutate Mutasi Kas or Expected Cash.
+    final movesList = rawMovesList.where((m) {
+      final name = (m['name'] ?? '').toString().trim();
+      final lower = name.toLowerCase();
+      if (lower.contains('cash difference observed during the counting') ||
+          lower.contains('selisih kas')) {
+        return false;
+      }
+      // Exclude auto-generated session closing transfer line (e.g. "arawali/00339" without Cash In/Out)
+      if (RegExp(r'^[^-]+\/\d+$').hasMatch(name)) {
+        return false;
+      }
+      return true;
+    }).toList();
 
     double movesSum = 0.0;
     for (final m in movesList) {
       movesSum += (m['amount'] as num?)?.toDouble() ?? 0.0;
     }
+
+    final openingCashVal = (cash['opening'] as num?)?.toDouble() ?? 0.0;
+    final cashPaymentsVal = (cash['payment_amount'] as num?)?.toDouble() ?? 0.0;
+    // Always compute expectedCash deterministically from opening + cash sales + real cash in/out moves
+    final expectedCashVal = openingCashVal + cashPaymentsVal + movesSum;
 
     final nonCashList = (json['non_cash_payment_methods'] as List<dynamic>? ?? [])
         .map((nc) => PosNonCashPaymentMethod.fromJson(nc as Map<String, dynamic>))
@@ -234,11 +297,11 @@ class PosClosingControlData {
       orderCount: (orders['quantity'] as num?)?.toInt() ?? 0,
       totalSales: (orders['amount'] as num?)?.toDouble() ?? 0.0,
       openingNotes: json['opening_notes'] is String ? (json['opening_notes'] as String) : '',
-      openingCash: (cash['opening'] as num?)?.toDouble() ?? 0.0,
-      cashPayments: (cash['payment_amount'] as num?)?.toDouble() ?? 0.0,
+      openingCash: openingCashVal,
+      cashPayments: cashPaymentsVal,
       cashMovesTotal: movesSum,
       cashMoves: movesList,
-      expectedCash: (cash['amount'] as num?)?.toDouble() ?? 0.0,
+      expectedCash: expectedCashVal,
       nonCashMethods: nonCashList,
       isManager: json['is_manager'] as bool? ?? false,
     );
@@ -359,3 +422,39 @@ class PosOrderSubmissionResult {
     return PosOrderSubmissionResult(raw: {'result': result});
   }
 }
+
+/// Result returned when a POS session is closed in Odoo
+class PosCloseResult {
+  final bool success;
+  final bool autoForceClosed;
+  final double? amountBalanced;
+  final String? message;
+
+  const PosCloseResult({
+    required this.success,
+    this.autoForceClosed = false,
+    this.amountBalanced,
+    this.message,
+  });
+}
+
+/// Exception thrown when closing POS session encounters an accounting imbalance
+/// that exceeds the auto-close threshold (Rp 1.000) and requires user acknowledgment.
+class PosDiscrepancyException implements Exception {
+  final int sessionId;
+  final int? wizardId;
+  final double amountToBalance;
+  final String message;
+
+  const PosDiscrepancyException({
+    required this.sessionId,
+    this.wizardId,
+    required this.amountToBalance,
+    required this.message,
+  });
+
+  @override
+  String toString() =>
+      'PosDiscrepancyException: Selisih pembukuan Odoo Rp ${amountToBalance.toStringAsFixed(0)} ($message)';
+}
+

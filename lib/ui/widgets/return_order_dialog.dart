@@ -69,13 +69,22 @@ class _ReturnOrderDialogState extends State<ReturnOrderDialog> {
     super.dispose();
   }
 
+  static int _effectiveLineUnitPrice(Map<String, dynamic> line) {
+    final qty = ((line['qty'] as num?) ?? 1).toDouble();
+    final subIncl = (line['price_subtotal_incl'] as num?)?.toDouble();
+    if (subIncl != null && qty != 0) {
+      return (subIncl / qty).round();
+    }
+    return ((line['price_unit'] as num?) ?? 0).round();
+  }
+
   int get _totalRefundAmount {
     int sum = 0;
     for (int i = 0; i < widget.lines.length; i++) {
       final returnQty = _selectedReturnQtys[i] ?? 0;
       if (returnQty > 0) {
         final line = widget.lines[i];
-        final priceUnit = ((line['price_unit'] as num?) ?? 0).toInt();
+        final priceUnit = _effectiveLineUnitPrice(line);
         sum += priceUnit * returnQty;
       }
     }
@@ -118,7 +127,7 @@ class _ReturnOrderDialogState extends State<ReturnOrderDialog> {
         final prodIdVal = line['product_id'];
         final prodId = prodIdVal is List ? (prodIdVal[0] as int) : (prodIdVal as int? ?? 0);
         final prodName = resolveLineProductName(line);
-        final priceUnit = ((line['price_unit'] as num?) ?? 0).toInt();
+        final priceUnit = _effectiveLineUnitPrice(line);
 
         selections.add(ReturnItemSelection(
           productId: prodId,
@@ -220,7 +229,7 @@ class _ReturnOrderDialogState extends State<ReturnOrderDialog> {
                           final line = widget.lines[index];
                           final prodName = resolveLineProductName(line);
                           final origQty = ((line['qty'] as num?) ?? 1).toInt();
-                          final priceUnit = ((line['price_unit'] as num?) ?? 0).toInt();
+                          final priceUnit = _effectiveLineUnitPrice(line);
                           final currentReturnQty = _selectedReturnQtys[index] ?? 0;
                           final isSelected = currentReturnQty > 0;
 

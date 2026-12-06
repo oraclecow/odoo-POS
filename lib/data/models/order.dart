@@ -27,7 +27,9 @@ class OrderChannel {
       case OrderChannelType.dineIn:
         return '🍽️ Dine In';
       case OrderChannelType.takeAway:
-        return '🥡 Take Away';
+        return deliveryPin != null && deliveryPin!.trim().isNotEmpty
+            ? '🥡 Take Away (${deliveryPin!.trim()})'
+            : '🥡 Take Away';
       case OrderChannelType.grabFood:
         return '🟢 GrabFood #${deliveryPin ?? "----"}';
       case OrderChannelType.shopeeFood:
@@ -43,7 +45,9 @@ class OrderChannel {
       case OrderChannelType.dineIn:
         return 'Dine In';
       case OrderChannelType.takeAway:
-        return 'Take Away';
+        return deliveryPin != null && deliveryPin!.trim().isNotEmpty
+            ? 'Take Away (${deliveryPin!.trim()})'
+            : 'Take Away';
       case OrderChannelType.grabFood:
         return 'GrabFood #${deliveryPin ?? "----"}';
       case OrderChannelType.shopeeFood:
@@ -60,6 +64,8 @@ class CartItem {
   String? note;
   double? discountPercent;
   int? customUnitPrice;
+  final bool isRewardItem;
+  final int rewardPoints;
 
   CartItem({
     required this.lineId,
@@ -69,6 +75,8 @@ class CartItem {
     this.note,
     this.discountPercent,
     this.customUnitPrice,
+    this.isRewardItem = false,
+    this.rewardPoints = 0,
   });
 
   int get baseUnitPrice => customUnitPrice ?? product.price;
@@ -83,7 +91,17 @@ class CartItem {
 
   int get originalUnitPrice => customUnitPrice ?? (product.price + modifiers.extraPriceTotal);
 
-  int get lineTotal => unitPrice * quantity;
+  /// Line total in IDR.
+  /// When a percentage discount is applied, it computes (base * quantity * (1.0 - discount / 100.0)).round()
+  /// across the full line quantity rather than multiplying pre-rounded unit prices.
+  /// This ensures 100% exact parity with Odoo 19's account.tax engine and avoids closing session imbalances.
+  int get lineTotal {
+    if (discountPercent != null && discountPercent! > 0) {
+      final base = customUnitPrice ?? (product.price + modifiers.extraPriceTotal);
+      return (base * quantity * (1.0 - discountPercent! / 100.0)).round();
+    }
+    return unitPrice * quantity;
+  }
 
   CartItem copyWith({
     int? quantity,
@@ -94,6 +112,8 @@ class CartItem {
     bool clearDiscount = false,
     int? customUnitPrice,
     bool resetCustomPrice = false,
+    bool? isRewardItem,
+    int? rewardPoints,
   }) {
     return CartItem(
       lineId: lineId,
@@ -103,6 +123,8 @@ class CartItem {
       note: clearNote ? null : (note ?? this.note),
       discountPercent: clearDiscount ? null : (discountPercent ?? this.discountPercent),
       customUnitPrice: resetCustomPrice ? null : (customUnitPrice ?? this.customUnitPrice),
+      isRewardItem: isRewardItem ?? this.isRewardItem,
+      rewardPoints: rewardPoints ?? this.rewardPoints,
     );
   }
 }

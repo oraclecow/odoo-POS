@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/config/app_mode.dart';
 import 'ui/screens/pos_main_screen.dart';
 import 'ui/core/app_colors.dart';
 
@@ -27,6 +28,7 @@ void main() async {
     DeviceOrientation.landscapeRight,
   ]);
 
+  await AppThemeState.loadSavedMode();
   final initialPrinterSettings = await PrinterSettings.load();
 
   runApp(
@@ -44,21 +46,26 @@ class OdooJuicePosApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Open Odoo POS',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: AppColors.brandRed,
-          primary: AppColors.deepSlate,
-          secondary: AppColors.sunYellow,
-          surface: Colors.white,
-        ),
-        scaffoldBackgroundColor: AppColors.background,
-        fontFamily: 'Roboto',
-      ),
-      home: const PosMainScreen(),
+    return ValueListenableBuilder<PosBusinessMode>(
+      valueListenable: AppThemeState.currentMode,
+      builder: (context, mode, _) {
+        return MaterialApp(
+          title: 'Odoo POS',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: mode.isFnb ? AppColors.tropicalCyan : AppColors.arawaliRed,
+              primary: AppColors.deepSlate,
+              secondary: AppColors.sunYellow,
+              surface: Colors.white,
+            ),
+            scaffoldBackgroundColor: AppColors.background,
+            fontFamily: 'Roboto',
+          ),
+          home: const PosMainScreen(),
+        );
+      },
     );
   }
 }

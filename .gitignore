@@ -51,6 +51,16 @@ app.*.map.json
 .env
 *.env
 *.bak*
+pos_config.local.json
+/.agents/
+/AGENTS.md
+/GEMINI.md
+/ODODEVLOG.md
+/pajlog.md
+/knowhow/
+/scripts/
+/*.apk
+/*.tar.gz
 
 # Ephemeral native artifacts
 **/ephemeral/

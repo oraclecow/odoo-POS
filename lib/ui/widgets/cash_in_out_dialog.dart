@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../../core/config/cash_flow_preset_manager.dart';
+import '../../core/models/odoo_pos_models.dart';
 import '../../data/services/odoo_client.dart';
 import '../../data/services/printer/printer_service.dart';
 import '../../data/services/printer/printer_settings.dart';
@@ -54,11 +56,25 @@ class _CashInOutDialogState extends State<CashInOutDialog> {
   void initState() {
     super.initState();
     _type = widget.initialType;
+    _initPresets();
   }
 
-  final _quickAmounts = const [10000, 20000, 50000, 100000];
-  final _quickReasonsOut = const ['Beli Es Batu', 'Beli Galon Air', 'Beli Plastik/Cup', 'Uang Kembalian', 'Operasional'];
-  final _quickReasonsIn = const ['Modal Tambahan', 'Setoran Kas', 'Pengembalian Belanja'];
+  List<int> _quickAmounts = const [50000, 100000];
+  List<String> _quickReasonsOut = const ['Top up Kas Kecil', 'Setoran', 'Operasional'];
+  List<String> _quickReasonsIn = const ['Top up Kas Kecil', 'Setoran', 'Operasional'];
+
+  Future<void> _initPresets() async {
+    final isFnb = widget.odooClient.profile.mode == PosBusinessMode.fnb;
+    final reasons = await CashFlowPresetManager.getActiveReasons(isFnb: isFnb);
+    final amounts = await CashFlowPresetManager.getActiveAmounts(isFnb: isFnb);
+    if (mounted) {
+      setState(() {
+        _quickReasonsOut = reasons;
+        _quickReasonsIn = reasons;
+        _quickAmounts = amounts;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -107,7 +123,7 @@ class _CashInOutDialogState extends State<CashInOutDialog> {
         : _reasonController.text.trim();
 
     setState(() => _isSubmitting = true);
-    final cashierName = widget.controller.activeCashier?.name ?? 'Cashier';
+    final cashierName = widget.controller.activeCashier?.name ?? 'Ainun';
 
     try {
       // 1. Submit to Odoo 19 pos.session
@@ -160,7 +176,7 @@ class _CashInOutDialogState extends State<CashInOutDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final cashierName = widget.controller.activeCashier?.name ?? 'Cashier';
+    final cashierName = widget.controller.activeCashier?.name ?? 'Ainun';
     final isOut = _type == 'out';
 
     return Dialog(
@@ -344,7 +360,7 @@ class _CashInOutDialogState extends State<CashInOutDialog> {
                         TextField(
                           controller: _reasonController,
                           decoration: InputDecoration(
-                            hintText: isOut ? 'Alasan lain (e.g. Beli Es Batu)...' : 'Alasan lain (e.g. Modal Tambahan)...',
+                            hintText: isOut ? 'Alasan lain (e.g. Operasional)...' : 'Alasan lain (e.g. Top up Kas Kecil)...',
                             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                           ),

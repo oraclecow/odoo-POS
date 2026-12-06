@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import '../data/models/juice_product.dart';
 import '../data/models/modifier.dart';
 import '../data/models/customer.dart';
@@ -11,6 +13,8 @@ import 'package:http/http.dart' as http;
 import '../data/repositories/juice_pos_repository.dart';
 import '../data/services/odoo_client.dart';
 import '../core/config/runtime_config_loader.dart';
+import '../core/config/app_mode.dart';
+import '../ui/core/app_colors.dart';
 
 final odooClientProvider = Provider<OdooClient>((ref) => OdooClient());
 
@@ -102,21 +106,27 @@ class PosController extends ChangeNotifier {
     _imageBaseUrl = _repository.odooClient?.baseUrl ?? 'http://localhost:8069';
   }
 
-  PosRuntimeConfig _runtimeConfig = const PosRuntimeConfig();
+  PosRuntimeConfig _runtimeConfig = PosRuntimeConfig();
   PosRuntimeConfig get runtimeConfig => _runtimeConfig;
 
   OdooCompanyProfile get activeProfile =>
-      _repository.odooClient?.profile ?? OdooCompanyProfile.defaultDemoProfile;
+      _repository.odooClient?.profile ?? OdooCompanyProfile.availableProfiles.first;
 
-  PosBusinessMode get businessMode => activeProfile.mode;
-  WorkerUiGuardrails get guardrails => activeProfile.guardrails;
+  PosBusinessMode get businessMode => AppThemeState.mode;
+  WorkerUiGuardrails get guardrails => WorkerUiGuardrails.forMode(businessMode);
+
+  Future<void> setBusinessMode(PosBusinessMode mode) async {
+    await AppThemeState.setMode(mode);
+    notifyListeners();
+  }
 
   Future<void> _initAndSync() async {
     try {
       _runtimeConfig = await PosRuntimeConfig.load();
       await loadProductImageSettings();
-      await _repository.odooClient?.loadSavedSettings();
       await _checkLocalProxy();
+      await _repository.odooClient?.loadSavedSettings();
+      await AppThemeState.loadSavedMode(fallback: activeProfile.mode);
       await loadCashiers();
       await checkSession();
     } catch (_) {}
@@ -195,7 +205,6 @@ class PosController extends ChangeNotifier {
     final client = _repository.odooClient;
     if (client == null) return;
     client.switchProfile(newProfile);
-    await _checkLocalProxy();
     await client.authenticate();
     await checkSession();
     await syncOdooCatalog();
@@ -211,7 +220,7 @@ class PosController extends ChangeNotifier {
     return await client.fetchExpectedOpeningCash();
   }
 
-  Future<int> openSession({double openingCash = 0.0, String notes = 'Opened from Open Odoo POS'}) async {
+  Future<int> openSession({double openingCash = 0.0, String notes = 'Opened from AraPOS'}) async {
     final client = _repository.odooClient;
     if (client == null) {
       throw Exception('Odoo client not configured');
@@ -234,7 +243,10 @@ class PosController extends ChangeNotifier {
     return await client.fetchClosingControlData(sessionId: _activeSessionId);
   }
 
-  Future<void> closeSession({required double countedCash}) async {
+  Future<PosCloseResult> closeSession({
+    required double countedCash,
+    bool forceClose = false,
+  }) async {
     final client = _repository.odooClient;
     if (client == null) {
       throw Exception('Odoo client not configured');
@@ -242,13 +254,15 @@ class PosController extends ChangeNotifier {
     if (_activeSessionId == null) {
       throw Exception('No active POS session to close');
     }
-    await client.closeSession(
+    final result = await client.closeSession(
       sessionId: _activeSessionId!,
       countedCash: countedCash,
+      forceClose: forceClose,
     );
     _activeSessionId = null;
     _activeSessionName = null;
     notifyListeners();
+    return result;
   }
 
   // Session & Header State
@@ -363,8 +377,10 @@ class PosController extends ChangeNotifier {
 
   List<JuiceProduct> get filteredProducts {
     Iterable<JuiceProduct> prods = _allProducts;
-    if (_selectedCategory.isNotEmpty && _selectedCategory != 'Semua' && _selectedCategory != 'All') {
+    if (_selectedCategory.isNotEmpty && _selectedCategory != 'Semua' && _selectedCategory != 'Arawali Store') {
       prods = prods.where((p) => p.category == _selectedCategory);
+    } else {
+      prods = prods.where((p) => !p.isReward && p.category.toLowerCase() != 'point reward');
     }
     if (_searchQuery.isNotEmpty) {
       prods = prods.where((p) =>
@@ -406,8 +422,22 @@ class PosController extends ChangeNotifier {
 
   void setRedeemedPoints(int points) {
     final maxPts = customer != null ? customer!.points.toInt() : points;
-    final maxAllowed = subtotal > 0 ? (maxPts < subtotal ? maxPts : subtotal) : 0;
-    currentOrder.redeemedPoints = points.clamp(0, maxAllowed);
+    currentOrder.redeemedPoints = points.clamp(0, maxPts);
+    notifyListeners();
+  }
+
+  void addRewardItem(JuiceProduct product, int pointsCost, [int qty = 1]) {
+    final lineId = 'reward_${product.id}_${DateTime.now().millisecondsSinceEpoch}';
+    currentOrder.items.add(CartItem(
+      lineId: lineId,
+      product: product.copyWith(price: 0, isPointReward: true, requiredPoints: pointsCost),
+      modifiers: const SelectedModifiers(),
+      quantity: qty,
+      customUnitPrice: 0,
+      isRewardItem: true,
+      rewardPoints: pointsCost,
+      note: 'Hadiah Tukar Poin ($pointsCost Pts)',
+    ));
     notifyListeners();
   }
 

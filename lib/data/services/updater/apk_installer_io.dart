@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 class ApkInstaller {
   static const MethodChannel _channel = MethodChannel('org.openodoo.pos/updater');
+  static const MethodChannel _legacyChannel = MethodChannel('com.arawali.pos/updater');
 
   static Future<void> downloadAndInstall({
     required String downloadUrl,
@@ -48,9 +49,17 @@ class ApkInstaller {
 
       debugPrint('[ApkInstaller] Download complete (${file.path}, $receivedBytes bytes). Launching package installer...');
 
-      final success = await _channel.invokeMethod<bool>('installApk', {
-        'filePath': file.path,
-      });
+      bool? success;
+      try {
+        success = await _channel.invokeMethod<bool>('installApk', {
+          'filePath': file.path,
+        });
+      } catch (e) {
+        debugPrint('[ApkInstaller] Primary channel failed, trying legacy: $e');
+        success = await _legacyChannel.invokeMethod<bool>('installApk', {
+          'filePath': file.path,
+        });
+      }
 
       if (success != true) {
         throw Exception('Failed to launch Android package installer.');

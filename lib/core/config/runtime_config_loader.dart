@@ -2,17 +2,25 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/odoo_pos_models.dart';
+import 'local_config_reader_stub.dart'
+    if (dart.library.io) 'local_config_reader_io.dart';
 
 class PosRuntimeConfig {
   final String defaultOdooUrl;
   final String defaultDatabase;
   final List<OdooCompanyProfile> profiles;
 
-  const PosRuntimeConfig({
-    this.defaultOdooUrl = 'http://localhost:8069',
-    this.defaultDatabase = 'odoo',
-    this.profiles = OdooCompanyProfile.availableProfiles,
-  });
+  PosRuntimeConfig({
+    String? defaultOdooUrl,
+    String? defaultDatabase,
+    List<OdooCompanyProfile>? profiles,
+  })  : defaultOdooUrl = defaultOdooUrl ??
+            readLocalPosConfigSync()['default_odoo_url']?.toString() ??
+            'http://localhost:8069',
+        defaultDatabase = defaultDatabase ??
+            readLocalPosConfigSync()['default_database']?.toString() ??
+            'odoo',
+        profiles = profiles ?? OdooCompanyProfile.availableProfiles;
 
   factory PosRuntimeConfig.fromJson(Map<String, dynamic> json) {
     final rawProfiles = json['profiles'] as List<dynamic>?;
@@ -24,8 +32,8 @@ class PosRuntimeConfig {
         : OdooCompanyProfile.availableProfiles;
 
     return PosRuntimeConfig(
-      defaultOdooUrl: json['default_odoo_url']?.toString() ?? 'http://localhost:8069',
-      defaultDatabase: json['default_database']?.toString() ?? 'odoo',
+      defaultOdooUrl: json['default_odoo_url']?.toString(),
+      defaultDatabase: json['default_database']?.toString(),
       profiles: parsedProfiles,
     );
   }
@@ -40,6 +48,10 @@ class PosRuntimeConfig {
         return PosRuntimeConfig.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
       }
     } catch (_) {}
-    return const PosRuntimeConfig();
+    final local = readLocalPosConfigSync();
+    if (local.isNotEmpty) {
+      return PosRuntimeConfig.fromJson(local);
+    }
+    return PosRuntimeConfig();
   }
 }

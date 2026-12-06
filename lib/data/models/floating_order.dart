@@ -14,7 +14,7 @@ class PosFloatingOrder {
   String? orderNote;
   double orderDiscountPercent;
   int orderDiscountAmount;
-  int redeemedPoints;
+  int _manualRedeemedPoints;
   OrderChannel channel;
 
   PosFloatingOrder({
@@ -26,25 +26,61 @@ class PosFloatingOrder {
     this.orderNote,
     this.orderDiscountPercent = 0.0,
     this.orderDiscountAmount = 0,
-    this.redeemedPoints = 0,
+    int redeemedPoints = 0,
     this.channel = const OrderChannel(type: OrderChannelType.counter),
   })  : id = id ?? _uuid.v4(),
         createdAt = createdAt ?? DateTime.now(),
-        items = items ?? [];
+        items = items ?? [],
+        _manualRedeemedPoints = redeemedPoints;
+
+  /// Total sum of points redeemed for physical gift items in the cart
+  int get totalRewardPointsRedeemed {
+    return items
+        .where((item) => item.isRewardItem)
+        .fold(0, (sum, item) => sum + (item.rewardPoints * item.quantity));
+  }
+
+  /// Active redeemed points (from physical reward items or legacy manual points)
+  int get redeemedPoints {
+    final fromItems = totalRewardPointsRedeemed;
+    return fromItems > 0 ? fromItems : _manualRedeemedPoints;
+  }
+
+  set redeemedPoints(int val) {
+    _manualRedeemedPoints = val;
+  }
 
   /// Total sum of all line totals before order-level discounts
   int get subtotal => items.fold(0, (sum, item) => sum + item.lineTotal);
 
-  /// Order-level discount amount in IDR
+  /// Order-level discount amount in IDR.
+  /// When [orderDiscountPercent] > 0, computes the exact difference between [subtotal]
+  /// and the sum of per-line rounded discounted subtotals so cart total matches
+  /// `submitPosOrder` line subtotals in Odoo 19 without 1-10 IDR rounding drift.
   int get orderDiscountTotal {
     if (orderDiscountPercent > 0) {
-      return ((subtotal * orderDiscountPercent) / 100).round();
+      int discountedLinesSum = 0;
+      for (final item in items) {
+        final effDiscount = (item.discountPercent != null && item.discountPercent! > 0)
+            ? item.discountPercent!
+            : orderDiscountPercent;
+        discountedLinesSum +=
+            (item.originalUnitPrice * item.quantity * (1.0 - effDiscount / 100.0)).round();
+      }
+      final diff = subtotal - discountedLinesSum;
+      return diff > 0 ? diff : 0;
     }
     return orderDiscountAmount;
   }
 
-  /// Discount from loyalty points (1 point = Rp 1)
-  int get pointsDiscount => redeemedPoints;
+  /// Discount from loyalty points (1 point = Rp 1 for legacy cash discount).
+  /// Note: When loyalty points are redeemed for physical merchandise rewards
+  /// (which are already in the cart at Rp 0), pointsDiscount is 0 so it does not
+  /// apply a double discount against other grocery items in the cart.
+  int get pointsDiscount {
+    if (totalRewardPointsRedeemed > 0) return 0;
+    return _manualRedeemedPoints;
+  }
 
   /// Tax in IDR (currently 0% for retail supermarket items)
   int get tax => 0;
@@ -63,7 +99,7 @@ class PosFloatingOrder {
   int get totalLineDiscounts {
     return items.fold(
       0,
-      (sum, item) => sum + ((item.originalUnitPrice - item.unitPrice) * item.quantity),
+      (sum, item) => sum + ((item.originalUnitPrice * item.quantity) - item.lineTotal),
     );
   }
 

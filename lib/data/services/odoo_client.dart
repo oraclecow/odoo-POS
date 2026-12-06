@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../core/config/app_mode.dart';
+import '../../core/config/local_config_reader_stub.dart'
+    if (dart.library.io) '../../core/config/local_config_reader_io.dart';
 import '../../core/models/odoo_pos_models.dart';
 import '../../modules/pos_receipt/receipt_config.dart';
 import '../models/juice_product.dart';
@@ -15,6 +17,16 @@ import '../models/order.dart';
 export '../../core/config/app_mode.dart';
 export '../../core/models/odoo_pos_models.dart';
 
+/// Disambiguated price map keeping variant product_id and product_tmpl_id in separate namespaces
+/// to prevent ID collisions across Odoo tables.
+class PricelistPriceMap {
+  final Map<int, int> byProductId = {};
+  final Map<int, int> byTemplateId = {};
+
+  int? getPrice(int productId, int? templateId) {
+    return byProductId[productId] ?? (templateId != null ? byTemplateId[templateId] : null);
+  }
+}
 
 class OdooClient {
   String baseUrl;
@@ -29,11 +41,17 @@ class OdooClient {
   StorePaymentRegistry? _paymentRegistry;
 
   OdooClient({
-    this.baseUrl = 'http://localhost:8069',
-    this.database = 'odoo',
+    String? baseUrl,
+    String? database,
     OdooCompanyProfile? profile,
     http.Client? httpClient,
-  })  : profile = profile ?? OdooCompanyProfile.defaultDemoProfile,
+  })  : baseUrl = baseUrl ??
+            readLocalPosConfigSync()['default_odoo_url']?.toString() ??
+            'http://localhost:8069',
+        database = database ??
+            readLocalPosConfigSync()['default_database']?.toString() ??
+            'odoo',
+        profile = profile ?? OdooCompanyProfile.availableProfiles.first,
         _httpClient = httpClient ?? http.Client();
 
   int get currentUid => _uid ?? 0;
@@ -132,7 +150,6 @@ class OdooClient {
     }
   }
 
-
   Future<StorePaymentRegistry> fetchPaymentMethods({int? configId}) async {
     final targetConfigId = configId ?? profile.posConfigId;
     final configData = await executeKw(
@@ -191,12 +208,14 @@ class OdooClient {
       final prefs = await SharedPreferences.getInstance();
       final savedUrl = prefs.getString('odoo_base_url');
       final savedDb = prefs.getString('odoo_database');
-      final profileJson = prefs.getString('odoo_active_profile');
+      final savedProfileIndex = prefs.getInt('odoo_profile_index');
 
       if (savedUrl != null && savedUrl.isNotEmpty) baseUrl = savedUrl;
       if (savedDb != null && savedDb.isNotEmpty) database = savedDb;
-      if (profileJson != null && profileJson.isNotEmpty) {
-        profile = OdooCompanyProfile.fromMap(jsonDecode(profileJson));
+      if (savedProfileIndex != null &&
+          savedProfileIndex >= 0 &&
+          savedProfileIndex < OdooCompanyProfile.availableProfiles.length) {
+        profile = OdooCompanyProfile.availableProfiles[savedProfileIndex];
       }
     } catch (_) {}
   }
@@ -206,7 +225,10 @@ class OdooClient {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('odoo_base_url', baseUrl);
       await prefs.setString('odoo_database', database);
-      await prefs.setString('odoo_active_profile', jsonEncode(profile.toMap()));
+      final idx = OdooCompanyProfile.availableProfiles.indexOf(profile);
+      if (idx >= 0) {
+        await prefs.setInt('odoo_profile_index', idx);
+      }
     } catch (_) {}
   }
 
@@ -366,7 +388,7 @@ class OdooClient {
   }
 
   // Open or ensure an active pos.session in Odoo 19
-  Future<int> openNewSession({double openingCash = 0.0, String notes = 'Opened from Open Odoo POS'}) async {
+  Future<int> openNewSession({double openingCash = 0.0, String notes = 'Opened from PAJ POS'}) async {
     if (_uid == null) {
       await authenticate();
     }
@@ -472,10 +494,14 @@ class OdooClient {
     return PosClosingControlData.fromJson(raw);
   }
 
-  // Close POS session in Odoo 19: posts counted cash and executes close_session_from_ui
-  Future<void> closeSession({
+  // Close POS session in Odoo 19: posts counted cash and executes close_session_from_ui.
+  // If an accounting discrepancy / Force Close wizard is triggered:
+  // - If discrepancy <= 1,000 IDR (or forceClose == true): automatically balances and force closes.
+  // - If discrepancy > 1,000 IDR (and forceClose == false): throws PosDiscrepancyException for user acknowledgment.
+  Future<PosCloseResult> closeSession({
     required int sessionId,
     required double countedCash,
+    bool forceClose = false,
   }) async {
     // 1. Post counted cash details to Odoo
     final postRes = await executeKw(
@@ -484,7 +510,11 @@ class OdooClient {
       [[sessionId], countedCash],
     );
     if (postRes is Map && postRes['successful'] == false) {
-      throw Exception(postRes['message'] ?? 'Failed to post closing cash details in Odoo.');
+      final postMsg = (postRes['message'] ?? '').toString().toLowerCase();
+      // Only throw if not an imbalance wizard trigger
+      if (!postMsg.contains('force close') && postRes['redirect'] != true) {
+        throw Exception(postRes['message'] ?? 'Failed to post closing cash details in Odoo.');
+      }
     }
 
     // 2. Validate & close session from UI
@@ -504,15 +534,180 @@ class OdooClient {
           if (retryRes is Map && retryRes['successful'] == true) {
             _activeSessionId = null;
             _activeSessionName = null;
-            return;
+            return const PosCloseResult(success: true);
           }
         } catch (_) {}
       }
+
+      // Check if Odoo returned an accounting imbalance / Force Close Session wizard action
+      final msg = (closeRes['message'] ?? '').toString().toLowerCase();
+      final isImbalanceWizard = closeRes['redirect'] == true ||
+          msg.contains('force close') ||
+          msg.contains('tutup paksa') ||
+          msg.contains('difference') ||
+          msg.contains('selisih') ||
+          msg.contains('imbalance');
+
+      if (isImbalanceWizard || forceClose) {
+        return await _handleForceCloseSessionWizard(
+          sessionId: sessionId,
+          forceClose: forceClose,
+          originalMessage: closeRes['message']?.toString() ?? 'Selisih pembukuan Odoo',
+        );
+      }
+
       throw Exception(closeRes['message'] ?? 'Failed to close POS session in Odoo.');
     }
 
     _activeSessionId = null;
     _activeSessionName = null;
+    return const PosCloseResult(success: true);
+  }
+
+  // Handle Force Close Session wizard when accounting move is unbalanced
+  Future<PosCloseResult> _handleForceCloseSessionWizard({
+    required int sessionId,
+    required bool forceClose,
+    required String originalMessage,
+  }) async {
+    int? wizardId;
+    double amountToBalance = 0.0;
+    String wizardMessage = originalMessage;
+
+    // 1. Search for the latest pos.close.session.wizard created for this session/user
+    try {
+      final wizards = await executeKw(
+        'pos.close.session.wizard',
+        'search_read',
+        [
+          [
+            if (_uid != null) ['create_uid', '=', _uid],
+          ],
+          ['id', 'amount_to_balance', 'account_id', 'message'],
+        ],
+        {'order': 'id desc', 'limit': 1},
+      );
+      if (wizards is List && wizards.isNotEmpty) {
+        final w = wizards[0] as Map;
+        wizardId = (w['id'] as num?)?.toInt();
+        amountToBalance = ((w['amount_to_balance'] as num?) ?? 0.0).toDouble();
+        if (w['message'] != null && w['message'].toString().trim().isNotEmpty) {
+          wizardMessage = w['message'].toString().trim();
+        }
+      }
+    } catch (e) {
+      debugPrint('Failed to query pos.close.session.wizard with uid: $e');
+    }
+
+    // 2. Fallback search without create_uid filter if not found
+    if (wizardId == null) {
+      try {
+        final wizards = await executeKw(
+          'pos.close.session.wizard',
+          'search_read',
+          [
+            [],
+            ['id', 'amount_to_balance', 'account_id', 'message'],
+          ],
+          {'order': 'id desc', 'limit': 1},
+        );
+        if (wizards is List && wizards.isNotEmpty) {
+          final w = wizards[0] as Map;
+          wizardId = (w['id'] as num?)?.toInt();
+          amountToBalance = ((w['amount_to_balance'] as num?) ?? 0.0).toDouble();
+          if (w['message'] != null && w['message'].toString().trim().isNotEmpty) {
+            wizardMessage = w['message'].toString().trim();
+          }
+        }
+      } catch (e) {
+        debugPrint('Failed to query pos.close.session.wizard fallback: $e');
+      }
+    }
+
+    // 3. Fallback creation of pos.close.session.wizard if not created by Odoo
+    if (wizardId == null) {
+      try {
+        final comp = await executeKw(
+          'res.company',
+          'read',
+          [[profile.companyId], ['account_default_pos_receivable_account_id']],
+        );
+        if (comp is List && comp.isNotEmpty) {
+          final accIdField = comp[0]['account_default_pos_receivable_account_id'];
+          final accountId = (accIdField is List && accIdField.isNotEmpty) ? accIdField[0] : null;
+          if (accountId != null) {
+            final created = await executeKw(
+              'pos.close.session.wizard',
+              'create',
+              [{
+                'amount_to_balance': 0.0,
+                'account_id': accountId,
+                'message': 'Force Close Session auto-balanced',
+              }],
+            );
+            if (created is int) {
+              wizardId = created;
+            }
+          }
+        }
+      } catch (ce) {
+        debugPrint('Failed to create pos.close.session.wizard fallback: $ce');
+      }
+    }
+
+    // 4. Threshold Check:
+    // Discrepancies up to Rp 1.000 (e.g. 2 Rp, 20 Rp rounding issues) are ignored and force-closed automatically.
+    // If discrepancy > Rp 1.000 and user hasn't explicitly acknowledged yet, raise PosDiscrepancyException.
+    const double kAutoCloseDiscrepancyThreshold = 1000.0;
+    final isWithinAutoThreshold = amountToBalance.abs() <= kAutoCloseDiscrepancyThreshold;
+
+    if (!forceClose && !isWithinAutoThreshold) {
+      throw PosDiscrepancyException(
+        sessionId: sessionId,
+        wizardId: wizardId,
+        amountToBalance: amountToBalance,
+        message: wizardMessage,
+      );
+    }
+
+    // 5. Execute wizard close_session to balance the move and close session
+    if (wizardId != null) {
+      try {
+        await executeKw(
+          'pos.close.session.wizard',
+          'close_session',
+          [[wizardId]],
+          {
+            'context': {
+              'active_ids': [sessionId],
+              'active_model': 'pos.session',
+              'allowed_company_ids': [profile.companyId],
+            },
+          },
+        );
+      } catch (wizErr) {
+        debugPrint('Error executing pos.close.session.wizard.close_session: $wizErr');
+      }
+    }
+
+    // 6. Verify that session is closed
+    final checkSession = await executeKw(
+      'pos.session',
+      'read',
+      [[sessionId], ['state']],
+    );
+    if (checkSession is List && checkSession.isNotEmpty && checkSession[0]['state'] == 'closed') {
+      _activeSessionId = null;
+      _activeSessionName = null;
+      return PosCloseResult(
+        success: true,
+        autoForceClosed: true,
+        amountBalanced: amountToBalance,
+        message: 'Sesi berhasil ditutup paksa (Force Close) dengan selisih pembukuan Rp ${amountToBalance.toStringAsFixed(0)}.',
+      );
+    }
+
+    throw Exception('Gagal menutup sesi kasir di Odoo: status sesi belum closed (${checkSession is List && checkSession.isNotEmpty ? checkSession[0]['state'] : 'unknown'}).');
   }
 
   // Fetch list of cashiers from pos.config and hr.employee.public
@@ -596,55 +791,79 @@ class OdooClient {
 
   // Fetch Live POS Categories & Product Mapping
   static const List<String> excludedCategoryKeywords = [
+    'bakery menu',
+    'arawali',
+    'event',
     'archived',
+    'gantungan kunci',
+    'snack wd',
+    'menu promo',
+    'maumau',
   ];
 
-  static bool isCategoryExcluded(String categoryName) {
+  static bool isCategoryExcluded(String categoryName, [int? companyId]) {
+    final lower = categoryName.toLowerCase().trim();
+    if (companyId == 1) {
+      return lower.contains('archived');
+    }
+    if (companyId != null) {
+      return excludedCategoryKeywords.any((kw) => lower.contains(kw));
+    }
     return false;
   }
 
   static int categorySortPriority(String cat) {
     final upper = cat.toUpperCase();
     if (upper == 'SEMUA') return 0;
-    return 10;
+    if (upper.contains('JUS BUAH')) return 1;
+    if (upper.contains('CP') || upper.contains('COLD PRESSED')) return 3;
+    if (upper.contains('DETOX')) return 4;
+    if (upper.contains('SMOOTHIES')) return 5;
+    if (upper.contains('PROTEIN')) return 6;
+    if (upper.contains('JUS BOTOL')) return 7;
+    if (upper.contains('ROTI NOURA')) return 8;
+    if (upper.contains('ROLL CAKE')) return 9;
+    if (upper.contains('TOAST')) return 10;
+    if (upper.contains('MAKANAN')) return 11;
+    if (upper.contains('MAMA UI')) return 12;
+    return 20;
   }
 
-  /// F&B mode: resolves delivery-channel pricelists (name contains "grab"/"shopee").
-  Future<Map<String, Map<int, int>>> fetchPricelistMaps() async {
-    final map = <String, Map<int, int>>{'grab': {}, 'shopee': {}};
+  // Fetch Pricelist Mapping for Grab (15) and Shopee (16) in F&B mode
+  Future<Map<int, PricelistPriceMap>> fetchPricelistMaps() async {
+    final map = <int, PricelistPriceMap>{
+      15: PricelistPriceMap(),
+      16: PricelistPriceMap(),
+    };
     if (profile.isRetail) return map;
     try {
-      final lists = await executeKw(
-        'product.pricelist',
-        'search_read',
-        [[]],
-        {'fields': ['id', 'name'], 'limit': 100},
-      ) as List<dynamic>;
-      final idToChannel = <int, String>{};
-      for (final l in lists) {
-        final n = (l['name'] ?? '').toString().toLowerCase();
-        if (n.contains('grab')) idToChannel[l['id'] as int] = 'grab';
-        if (n.contains('shopee')) idToChannel[l['id'] as int] = 'shopee';
-      }
-      if (idToChannel.isEmpty) return map;
       final items = await executeKw(
         'product.pricelist.item',
         'search_read',
-        [[['pricelist_id', 'in', idToChannel.keys.toList()]]],
-        {'fields': ['pricelist_id', 'product_tmpl_id', 'product_id', 'fixed_price'], 'limit': 2000},
+        [
+          [
+            ['pricelist_id', 'in', [15, 16]],
+          ]
+        ],
+        {
+          'fields': ['pricelist_id', 'product_tmpl_id', 'product_id', 'fixed_price'],
+          'limit': 1500,
+        },
       ) as List<dynamic>;
+
       for (final it in items) {
         final plRaw = it['pricelist_id'];
         final plId = plRaw is List ? (plRaw[0] as int) : (plRaw as int? ?? 0);
-        final channel = idToChannel[plId];
-        if (channel == null) continue;
         final price = ((it['fixed_price'] as num?) ?? 0).toInt();
         final prodRaw = it['product_id'];
         final tmplRaw = it['product_tmpl_id'];
+
         if (prodRaw is List && prodRaw.isNotEmpty) {
-          map[channel]![prodRaw[0] as int] = price;
+          final pid = prodRaw[0] as int;
+          map[plId]?.byProductId[pid] = price;
         } else if (tmplRaw is List && tmplRaw.isNotEmpty) {
-          map[channel]![tmplRaw[0] as int] = price;
+          final tid = tmplRaw[0] as int;
+          map[plId]?.byTemplateId[tid] = price;
         }
       }
     } catch (e) {
@@ -684,6 +903,9 @@ class OdooClient {
 
     if (allowedCatIds.isNotEmpty) {
       domain.add(['id', 'in', allowedCatIds]);
+    } else if (profile.companyId == 1) {
+      // Hard safeguard: Never include PAJ drink categories in Arawali
+      domain.add(['id', 'in', [5, 42]]); // Category 5 is 'Arawali Store', 42 is 'Point Reward'
     }
 
     final result = await executeKw(
@@ -699,7 +921,9 @@ class OdooClient {
     final map = <int, String>{};
     for (final row in result) {
       final name = (row['name'] as String).trim();
-      map[row['id'] as int] = name;
+      if (!isCategoryExcluded(name, profile.companyId)) {
+        map[row['id'] as int] = name;
+      }
     }
     return map;
   }
@@ -719,22 +943,37 @@ class OdooClient {
     }
 
     final categories = <String>[];
-    final nonZeroCats = categoryCounts.keys.toList();
-    nonZeroCats.sort();
+    final nonZeroCats = categoryCounts.keys
+        .where((c) => !isCategoryExcluded(c, profile.companyId))
+        .toList();
+
+    nonZeroCats.sort((a, b) {
+      if (profile.isFnb) {
+        final pA = categorySortPriority(a);
+        final pB = categorySortPriority(b);
+        if (pA != pB) return pA.compareTo(pB);
+      }
+      return a.compareTo(b);
+    });
+
     for (final c in nonZeroCats) {
-      if (c != 'Semua' && c != 'All' && !categories.contains(c)) {
+      if (c != 'Semua' &&
+          c != 'Arawali Store' &&
+          c.toLowerCase() != 'point reward' &&
+          !c.toLowerCase().contains('hadiah') &&
+          !categories.contains(c)) {
         categories.add(c);
       }
     }
     return categories;
   }
 
-  // Fetch Live Available POS Products with Real Category Assignments & Kit Detection
+  // Fetch Live Available POS Products with Real Category Assignments, Kit Detection & Channel Pricing
   Future<List<JuiceProduct>> fetchPosProducts() async {
     final catMap = await fetchCategoryMap();
     final pricelists = await fetchPricelistMaps();
-    final grabMap = pricelists['grab'] ?? {};
-    final shopeeMap = pricelists['shopee'] ?? {};
+    final grabPrices = pricelists[15] ?? PricelistPriceMap();
+    final shopeePrices = pricelists[16] ?? PricelistPriceMap();
 
     // Check phantom / kit BOMs so we do not show stock for kits
     final kitProductIds = <int>{};
@@ -765,10 +1004,12 @@ class OdooClient {
     try {
       final tmplDomain = <dynamic>[
         ['image_128', '!=', false],
-        ['company_id', 'in', [false, profile.companyId]],
       ];
-      if (catMap.isNotEmpty) {
-        tmplDomain.add(['pos_categ_ids', 'in', catMap.keys.toList()]);
+      if (profile.companyId == 1) {
+        tmplDomain.add(['company_id', 'in', [false, 1]]);
+        tmplDomain.add(['pos_categ_ids', 'in', [5, 42]]);
+      } else {
+        tmplDomain.add(['company_id', 'in', [false, profile.companyId]]);
       }
       final idsWithImg = await executeKw(
         'product.template',
@@ -783,13 +1024,49 @@ class OdooClient {
       debugPrint('product.template image check note: $e');
     }
 
+    // Fetch active loyalty rewards (Program 3 'Olsera Legacy Points') for point calibration
+    final rewardPointsMap = <int, int>{};
+    if (profile.companyId == 1) {
+      try {
+        final rewards = await executeKw(
+          'loyalty.reward',
+          'search_read',
+          [
+            [
+              ['program_id', '=', 3],
+              ['active', '=', true],
+            ]
+          ],
+          {
+            'fields': ['id', 'reward_product_id', 'required_points'],
+            'limit': 500,
+          },
+        ) as List<dynamic>;
+
+        for (final r in rewards) {
+          final pRaw = r['reward_product_id'];
+          if (pRaw is List && pRaw.isNotEmpty) {
+            final pid = pRaw[0] as int;
+            final pts = ((r['required_points'] as num?) ?? 0).toInt();
+            if (pts > 0) rewardPointsMap[pid] = pts;
+          }
+        }
+      } catch (e) {
+        debugPrint('[OdooClient] Note: error fetching loyalty rewards: $e');
+      }
+    }
+
     final productDomain = <dynamic>[
       ['available_in_pos', '=', true],
       ['name', 'not ilike', 'ARCHIVED'],
-      ['company_id', 'in', [false, profile.companyId]],
     ];
-    if (catMap.isNotEmpty) {
-      productDomain.add(['pos_categ_ids', 'in', catMap.keys.toList()]);
+
+    if (profile.companyId == 1) {
+      // Arawali retail catalog: Arawali products (company 1) and global/shared items (company false) in Arawali Store and Point Reward categories
+      productDomain.add(['company_id', 'in', [false, 1]]);
+      productDomain.add(['pos_categ_ids', 'in', [5, 42]]);
+    } else {
+      productDomain.add(['company_id', 'in', [false, profile.companyId]]);
     }
 
     final result = await executeKw(
@@ -833,26 +1110,38 @@ class OdooClient {
       final isKit = kitProductIds.contains(id) || (tmplId != null && kitTmplIds.contains(tmplId));
       final hasImage = tmplId != null && tmplIdsWithImage.contains(tmplId);
 
-      final grabPrice = grabMap[id] ?? (tmplId != null ? grabMap[tmplId] : null);
-      final shopeePrice = shopeeMap[id] ?? (tmplId != null ? shopeeMap[tmplId] : null);
+      final grabPrice = grabPrices.getPrice(id, tmplId);
+      final shopeePrice = shopeePrices.getPrice(id, tmplId);
 
       String? category;
       for (final cid in categIds) {
         if (catMap.containsKey(cid)) {
-          category = catMap[cid];
-          break;
+          final cname = catMap[cid]!;
+          if (!isCategoryExcluded(cname, profile.companyId)) {
+            category = cname;
+            break;
+          }
         }
       }
 
-      category ??= (catMap.isNotEmpty ? catMap.values.first : 'General');
+      if (profile.isFnb && category == null) {
+        continue;
+      }
+      category ??= (profile.companyId == 1 ? 'Arawali Store' : 'Semua');
 
       final lowerCat = category.toLowerCase();
       final requiresModifier = profile.isFnb &&
-          (lowerCat.contains('juice') ||
-              lowerCat.contains('drink') ||
-              lowerCat.contains('smoothie') ||
-              lowerCat.contains('coffee') ||
-              lowerCat.contains('tea'));
+          (lowerCat.contains('jus') ||
+              lowerCat.contains('juice') ||
+              lowerCat.contains('protein') ||
+              lowerCat.contains('smoothie'));
+
+      final isPointReward = categIds.contains(42) ||
+          category.toLowerCase() == 'point reward' ||
+          category.toLowerCase().contains('hadiah') ||
+          rewardPointsMap.containsKey(id);
+      final reqPoints = rewardPointsMap[id] ??
+          (isPointReward && price > 0 ? (price / 100).round() : (isPointReward ? 100 : null));
 
       products.add(JuiceProduct(
         id: id,
@@ -861,17 +1150,24 @@ class OdooClient {
         category: category,
         barcode: barcode,
         defaultCode: defaultCode,
+        stock: qtyAvailable?.toInt() ?? 0,
         uomName: uomName,
         qtyAvailable: qtyAvailable,
         isKit: isKit,
-        icon: profile.isFnb ? Icons.local_cafe_outlined : Icons.shopping_basket_outlined,
-        themeColor: profile.isFnb ? const Color(0xFFFB8C00) : const Color(0xFF1E88E5),
+        icon: isPointReward
+            ? Icons.card_giftcard_rounded
+            : (profile.isRetail ? Icons.shopping_basket_outlined : _mapProductIcon(name)),
+        themeColor: isPointReward
+            ? const Color(0xFFD97706)
+            : (profile.isRetail ? const Color(0xFF1E88E5) : _mapProductColor(name)),
         requiresModifier: requiresModifier,
         grabPrice: grabPrice,
         shopeePrice: shopeePrice,
         writeDate: writeDate,
         productTmplId: tmplId,
         hasImage: hasImage,
+        requiredPoints: reqPoints,
+        isPointReward: isPointReward,
       ));
     }
     return products;
@@ -879,31 +1175,51 @@ class OdooClient {
 
   // Fetch Live Add-ons
   Future<List<AddOnOption>> fetchAddOns() async {
-    final result = await executeKw(
-      'product.product',
-      'search_read',
-      [
+    try {
+      final result = await executeKw(
+        'product.product',
+        'search_read',
         [
-          ['available_in_pos', '=', true],
-          '|',
-          ['name', 'ilike', 'ads'],
-          ['name', 'ilike', 'WHEY'],
-        ]
-      ],
-      {
-        'fields': ['id', 'name', 'list_price'],
-      },
-    ) as List<dynamic>;
+          [
+            ['available_in_pos', '=', true],
+            '|', '|', '|', '|', '|', '|', '|',
+            ['id', 'in', [4774, 4927, 4929, 4928, 4833, 4846, 4893, 4918]],
+            ['name', 'ilike', 'Extra buah'],
+            ['name', 'ilike', 'Extra butter'],
+            ['name', 'ilike', 'WHEY PROTEIN'],
+            ['name', 'ilike', 'KURMA MEDJOOL'],
+            ['name', 'ilike', 'Ganti susu low fat'],
+            ['name', 'ilike', 'KALE ads'],
+            ['name', 'ilike', 'BIT ads'],
+          ]
+        ],
+        {
+          'fields': ['id', 'name', 'list_price'],
+        },
+      ) as List<dynamic>;
 
-    final addons = <AddOnOption>[];
-    for (final row in result) {
-      final id = row['id'].toString();
-      final name = (row['name'] as String).trim();
-      final price = ((row['list_price'] as num?) ?? 0).toInt();
+      final addons = <AddOnOption>[];
+      for (final row in result) {
+        final id = row['id'].toString();
+        String name = (row['name'] as String).trim();
+        name = name.replaceAll(RegExp(r'\s+ads\.?$', caseSensitive: false), '').trim();
+        final price = ((row['list_price'] as num?) ?? 0).toInt();
 
-      addons.add(AddOnOption(id: id, name: name, extraPrice: price));
-    }
-    return addons;
+        addons.add(AddOnOption(id: id, name: name, extraPrice: price));
+      }
+      if (addons.isNotEmpty) return addons;
+    } catch (_) {}
+
+    return const [
+      AddOnOption(id: '4774', name: 'BIT', extraPrice: 5000),
+      AddOnOption(id: '4927', name: 'Extra Buah', extraPrice: 5000),
+      AddOnOption(id: '4929', name: 'Extra Butter', extraPrice: 2000),
+      AddOnOption(id: '4928', name: 'Ganti Susu Low Fat', extraPrice: 5000),
+      AddOnOption(id: '4833', name: 'KALE', extraPrice: 4000),
+      AddOnOption(id: '4846', name: 'KURMA MEDJOOL', extraPrice: 5000),
+      AddOnOption(id: '4893', name: 'SELEDRI', extraPrice: 5000),
+      AddOnOption(id: '4918', name: 'WHEY PROTEIN', extraPrice: 8000),
+    ];
   }
 
   // Live Customer Search with Odoo 19 Loyalty Points
@@ -940,7 +1256,7 @@ class OdooClient {
         final cards = await executeKw(
           'loyalty.card',
           'search_read',
-          [[['partner_id', 'in', partnerIds]]],
+          [[['partner_id', 'in', partnerIds], ['program_id', '=', 3]]],
           {
             'fields': ['partner_id', 'points', 'code'],
           },
@@ -950,7 +1266,7 @@ class OdooClient {
           final pidList = c['partner_id'];
           if (pidList is List && pidList.isNotEmpty) {
             final pid = pidList[0] as int;
-            final pts = (c['points'] as num?)?.toDouble() ?? 0.0;
+            final pts = ((c['points'] as num?)?.toDouble() ?? 0.0).roundToDouble();
             pointsMap[pid] = (pointsMap[pid] ?? 0.0) + pts;
           }
         }
@@ -982,6 +1298,81 @@ class OdooClient {
   Future<Customer?> searchCustomerByPhone(String phone) async {
     final list = await searchCustomers(phone);
     return list.isNotEmpty ? list.first : null;
+  }
+
+  /// Create a new customer (res.partner) in Odoo 19
+  Future<Customer> createCustomer({
+    required String name,
+    required String phone,
+    String? street,
+    String? city,
+  }) async {
+    final cleanName = name.trim();
+    final cleanPhone = phone.trim();
+    if (cleanName.isEmpty) {
+      throw ArgumentError('Nama member tidak boleh kosong');
+    }
+    if (cleanPhone.isEmpty) {
+      throw ArgumentError('Nomor HP/WhatsApp tidak boleh kosong');
+    }
+
+    try {
+      final partnerValues = <String, dynamic>{
+        'name': cleanName,
+        'phone': cleanPhone,
+        'customer_rank': 1,
+        'is_company': false,
+        'company_id': profile.companyId,
+      };
+
+      if (street != null && street.trim().isNotEmpty) {
+        partnerValues['street'] = street.trim();
+      }
+      if (city != null && city.trim().isNotEmpty) {
+        partnerValues['city'] = city.trim();
+      }
+
+      final res = await executeKw(
+        'res.partner',
+        'create',
+        [partnerValues],
+        {},
+      );
+
+      final newId = res is int ? res : (res is List ? res.first as int : 0);
+      if (newId <= 0) {
+        throw Exception('Gagal membuat member di Odoo: respons ID tidak valid ($res)');
+      }
+
+      // Automatically provision a loyalty card in Program 3 (Olsera Legacy Points)
+      try {
+        await executeKw(
+          'loyalty.card',
+          'create',
+          [
+            {
+              'program_id': 3,
+              'partner_id': newId,
+              'points': 0.0,
+            }
+          ],
+          {},
+        );
+      } catch (cardErr) {
+        debugPrint('createCustomer loyalty.card init note: $cardErr');
+      }
+
+      return Customer(
+        id: newId,
+        name: cleanName,
+        phone: cleanPhone,
+        tier: 'Member',
+        points: 0.0,
+      );
+    } catch (e) {
+      debugPrint('createCustomer error: $e');
+      rethrow;
+    }
   }
 
   // Fetch Order History from Odoo
@@ -1077,6 +1468,7 @@ class OdooClient {
     String? orderNote,
     String? channelTag,
     PosCashier? cashier,
+    int? pricelistId,
   }) async {
     final sessionId = _activeSessionId ?? await fetchActiveSession();
     if (sessionId == null) {
@@ -1107,6 +1499,10 @@ class OdooClient {
           ? item.originalUnitPrice.toDouble()
           : item.unitPrice.toDouble();
 
+      final lineSubtotal = effDiscount > 0
+          ? (item.originalUnitPrice * item.quantity * (1.0 - effDiscount / 100.0)).roundToDouble()
+          : item.lineTotal.toDouble();
+
       orderLines.add([
         0,
         0,
@@ -1116,50 +1512,44 @@ class OdooClient {
           'full_product_name': item.product.name,
           'qty': item.quantity,
           'price_unit': priceUnit,
-          'price_subtotal': item.lineTotal.toDouble(),
-          'price_subtotal_incl': item.lineTotal.toDouble(),
+          'price_subtotal': lineSubtotal,
+          'price_subtotal_incl': lineSubtotal,
           'discount': effDiscount,
           'customer_note': lineNoteParts.join(' | '),
         }
       ]);
     }
 
-    // Dynamically resolve discount product ID if fixed discount or loyalty points are used
-    int? discountProductId;
-    if ((orderDiscountAmount > 0 && orderDiscountPercent == 0) || pointsDiscount > 0) {
-      discountProductId = await _resolveDiscountProductId(items);
-    }
-
     // Fixed amount discount line if percentage was not used
-    if (orderDiscountAmount > 0 && orderDiscountPercent == 0 && discountProductId != null) {
+    if (orderDiscountAmount > 0 && orderDiscountPercent == 0) {
       orderLines.add([
         0,
         0,
         {
           'uuid': _uuid.v4(),
-          'product_id': discountProductId,
+          'product_id': 3820, // LOYALTY DISCOUNT / DISCOUNT product in Odoo 19
           'qty': 1,
           'price_unit': -orderDiscountAmount.toDouble(),
           'price_subtotal': -orderDiscountAmount.toDouble(),
           'price_subtotal_incl': -orderDiscountAmount.toDouble(),
-          'customer_note': 'Cart Discount',
+          'customer_note': 'Diskon Keranjang',
         }
       ]);
     }
 
     // Loyalty points redemption line
-    if (pointsDiscount > 0 && discountProductId != null) {
+    if (pointsDiscount > 0) {
       orderLines.add([
         0,
         0,
         {
           'uuid': _uuid.v4(),
-          'product_id': discountProductId,
+          'product_id': 3820, // LOYALTY DISCOUNT product in Odoo 19
           'qty': 1,
           'price_unit': -pointsDiscount.toDouble(),
           'price_subtotal': -pointsDiscount.toDouble(),
           'price_subtotal_incl': -pointsDiscount.toDouble(),
-          'customer_note': 'Loyalty Points Redemption (${redeemedPoints > 0 ? redeemedPoints : pointsDiscount} Pts)',
+          'customer_note': 'Tukar Poin Olsera Legacy (${redeemedPoints > 0 ? redeemedPoints : pointsDiscount} Pts)',
         }
       ]);
     }
@@ -1214,78 +1604,75 @@ class OdooClient {
         if (effectiveCashier != null && effectiveCashier.id > 0) 'employee_id': effectiveCashier.id,
         if (effectiveCashier != null) 'cashier': effectiveCashier.name,
         if (effectiveCashier?.userId != null) 'user_id': effectiveCashier!.userId,
+        if (pricelistId != null) 'pricelist_id': pricelistId,
       }
     ];
 
     final result = await executeKw('pos.order', 'sync_from_ui', [orderPayload]);
+    final submission = PosOrderSubmissionResult.fromSyncResult(result);
 
-    // Update customer loyalty card point balance in Odoo if points were redeemed
-    if (pointsDiscount > 0 && partnerId != null) {
-      try {
-        final cards = await executeKw(
-          'loyalty.card',
-          'search_read',
-          [[['partner_id', '=', partnerId]]],
-          {'fields': ['id', 'points'], 'order': 'points desc', 'limit': 1},
-        ) as List<dynamic>;
-        if (cards.isNotEmpty) {
-          final cardId = cards[0]['id'] as int;
-          final currentPts = (cards[0]['points'] as num?)?.toDouble() ?? 0.0;
-          final ptsToDeduct = (redeemedPoints > 0 ? redeemedPoints : pointsDiscount).toDouble();
-          final newPts = (currentPts - ptsToDeduct).clamp(0.0, double.infinity);
-          await executeKw('loyalty.card', 'write', [[cardId], {'points': newPts}]);
+    // Update customer loyalty card point balance in Odoo (whole integer points: 1 pt per Rp 25.000)
+    if (partnerId != null) {
+      final int earnedPts = totalAmount >= 25000 ? (totalAmount ~/ 25000) : 0;
+      final int refundReversedPts = totalAmount <= -25000 ? ((-totalAmount) ~/ 25000) : 0;
+      final int redeemedPts = redeemedPoints > 0 ? redeemedPoints : (pointsDiscount > 0 ? pointsDiscount : 0);
+      final int totalUsedPts = redeemedPts + refundReversedPts;
+
+      if (earnedPts > 0 || totalUsedPts > 0) {
+        try {
+          final cards = await executeKw(
+            'loyalty.card',
+            'search_read',
+            [[['partner_id', '=', partnerId], ['program_id', '=', 3]]],
+            {'fields': ['id', 'points'], 'limit': 1},
+          ) as List<dynamic>;
+
+          int cardId = 0;
+          if (cards.isNotEmpty) {
+            cardId = cards[0]['id'] as int;
+            final currentPts = ((cards[0]['points'] as num?)?.toDouble() ?? 0.0).round();
+            final newPts = (currentPts + earnedPts - totalUsedPts).clamp(0, 999999999);
+            await executeKw('loyalty.card', 'write', [[cardId], {'points': newPts.toDouble()}]);
+          } else {
+            final newPts = (earnedPts - totalUsedPts).clamp(0, 999999999);
+            final created = await executeKw(
+              'loyalty.card',
+              'create',
+              [
+                {
+                  'program_id': 3,
+                  'partner_id': partnerId,
+                  'points': newPts.toDouble(),
+                }
+              ],
+            );
+            cardId = created is int ? created : (created is List && created.isNotEmpty ? created.first as int : 0);
+          }
+
+          if (cardId > 0) {
+            try {
+              final orderLabel = submission.name ?? submission.posReference ?? finalOrderUuid;
+              await executeKw('loyalty.history', 'create', [
+                {
+                  'card_id': cardId,
+                  'description': 'Onsite $orderLabel',
+                  'issued': earnedPts.toDouble(),
+                  'used': totalUsedPts.toDouble(),
+                  'order_model': 'pos.order',
+                  if (submission.id != null) 'order_id': submission.id,
+                }
+              ]);
+            } catch (histErr) {
+              debugPrint('Note: loyalty.history create note: $histErr');
+            }
+          }
+        } catch (e) {
+          debugPrint('Note: Error updating loyalty card balance in Odoo: $e');
         }
-      } catch (e) {
-        debugPrint('Note: Error updating loyalty card balance in Odoo: $e');
       }
     }
 
-    return PosOrderSubmissionResult.fromSyncResult(result);
-  }
-
-  int? _cachedDiscountProductId;
-
-  Future<int?> _resolveDiscountProductId(List<CartItem> items) async {
-    if (_cachedDiscountProductId != null) return _cachedDiscountProductId;
-    try {
-      // 1. Check pos.config discount_product_id
-      final configs = await executeKw(
-        'pos.config',
-        'read',
-        [[profile.posConfigId]],
-        {'fields': ['discount_product_id']},
-      ) as List<dynamic>;
-      if (configs.isNotEmpty) {
-        final dp = (configs.first as Map<String, dynamic>)['discount_product_id'];
-        if (dp is List && dp.isNotEmpty && dp[0] is int) {
-          _cachedDiscountProductId = dp[0] as int;
-          return _cachedDiscountProductId;
-        }
-      }
-    } catch (_) {}
-
-    try {
-      // 2. Search for a product named Discount / Diskon / Loyalty available in POS
-      final prods = await executeKw(
-        'product.product',
-        'search_read',
-        [[
-          ['available_in_pos', '=', true],
-          '|', '|',
-          ['name', 'ilike', 'Discount'],
-          ['name', 'ilike', 'Diskon'],
-          ['name', 'ilike', 'Loyalty'],
-        ]],
-        {'fields': ['id'], 'limit': 1},
-      ) as List<dynamic>;
-      if (prods.isNotEmpty) {
-        _cachedDiscountProductId = (prods.first as Map<String, dynamic>)['id'] as int;
-        return _cachedDiscountProductId;
-      }
-    } catch (_) {}
-
-    // 3. Fallback to first cart item product_id so sync_from_ui never fails on foreign key
-    return items.isNotEmpty ? items.first.product.id : null;
+    return submission;
   }
 
   // Submit Cash In / Cash Out drawer move directly to Odoo 19 pos.session
@@ -1318,6 +1705,37 @@ class OdooClient {
       partnerId ?? false,
       extras,
     ]);
+  }
+
+  IconData _mapProductIcon(String name) {
+    final lower = name.toLowerCase();
+    if (lower.contains('apel')) return Icons.apple_rounded;
+    if (lower.contains('jeruk') || lower.contains('lemon')) return Icons.circle;
+    if (lower.contains('alpukat')) return Icons.eco_rounded;
+    if (lower.contains('naga')) return Icons.flare_rounded;
+    if (lower.contains('wortel')) return Icons.grass_rounded;
+    if (lower.contains('melon')) return Icons.radio_button_checked;
+    if (lower.contains('semangka')) return Icons.water_drop_rounded;
+    if (lower.contains('roti') || lower.contains('bun') || lower.contains('cake') || lower.contains('roll')) {
+      return Icons.bakery_dining_rounded;
+    }
+    if (lower.contains('coffee') || lower.contains('kopi')) return Icons.coffee_rounded;
+    return Icons.local_drink_rounded;
+  }
+
+  Color _mapProductColor(String name) {
+    final lower = name.toLowerCase();
+    if (lower.contains('apel')) return Colors.red;
+    if (lower.contains('jeruk')) return Colors.orange;
+    if (lower.contains('alpukat')) return Colors.green;
+    if (lower.contains('naga')) return Colors.purple;
+    if (lower.contains('wortel')) return Colors.deepOrange;
+    if (lower.contains('melon')) return Colors.lightGreen;
+    if (lower.contains('semangka')) return Colors.pink;
+    if (lower.contains('roti') || lower.contains('bun') || lower.contains('cake') || lower.contains('roll')) {
+      return Colors.brown;
+    }
+    return Colors.amber;
   }
 }
 

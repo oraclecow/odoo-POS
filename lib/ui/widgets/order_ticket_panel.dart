@@ -37,9 +37,9 @@ class OrderTicketPanel extends ConsumerWidget {
           // 1. Consolidated Top Header: [Register | Orders] + Odoo Status Badge + [⋮ Menu]
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14.0, vertical: 8.0),
-            decoration: const BoxDecoration(
+            decoration: BoxDecoration(
               color: AppColors.cyanTopbar,
-              border: Border(bottom: BorderSide(color: AppColors.borderDark, width: 2)),
+              border: const Border(bottom: BorderSide(color: AppColors.borderDark, width: 2)),
             ),
             child: Row(
               children: [
@@ -330,7 +330,7 @@ class OrderTicketPanel extends ConsumerWidget {
                     opacity: 0.12,
                     child: Image.asset(
                       'assets/images/store_logo.png',
-                      width: 200,
+                      width: 220,
                       fit: BoxFit.contain,
                     ),
                   ),
@@ -380,7 +380,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                 border: Border.all(
                                   color: isReturn
                                       ? Colors.redAccent.shade400
-                                      : (hasDiscount ? AppColors.brandOrange.withOpacity(0.7) : AppColors.cartRowBorder),
+                                      : (hasDiscount ? AppColors.arawaliOrange.withOpacity(0.7) : AppColors.cartRowBorder),
                                   width: 1.5,
                                 ),
                                 boxShadow: const [
@@ -428,7 +428,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                           const SizedBox(height: 2),
                                           Text(
                                             item.modifiers.summaryDescription,
-                                            style: const TextStyle(fontSize: 11.5, color: AppColors.brandOrange, fontWeight: FontWeight.w700, height: 1.2),
+                                            style: const TextStyle(fontSize: 11.5, color: AppColors.arawaliOrange, fontWeight: FontWeight.w700, height: 1.2),
                                           ),
                                         ],
                                         if (item.note != null && item.note!.isNotEmpty) ...[
@@ -459,7 +459,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                                 fontWeight: FontWeight.w800,
                                                 color: isReturn
                                                     ? Colors.redAccent.shade100
-                                                    : (hasDiscount ? AppColors.brandOrange : AppColors.sunYellow),
+                                                    : (hasDiscount ? AppColors.arawaliOrange : AppColors.sunYellow),
                                               ),
                                             ),
                                             if (hasDiscount) ...[
@@ -467,16 +467,16 @@ class OrderTicketPanel extends ConsumerWidget {
                                               Container(
                                                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                                                 decoration: BoxDecoration(
-                                                  color: AppColors.brandOrange.withOpacity(0.2),
+                                                  color: AppColors.arawaliOrange.withOpacity(0.2),
                                                   borderRadius: BorderRadius.circular(4),
-                                                  border: Border.all(color: AppColors.brandOrange, width: 1),
+                                                  border: Border.all(color: AppColors.arawaliOrange, width: 1),
                                                 ),
                                                 child: Text(
                                                   '-${item.discountPercent!.toStringAsFixed(0)}%',
                                                   style: const TextStyle(
                                                     fontSize: 10,
                                                     fontWeight: FontWeight.w900,
-                                                    color: AppColors.brandOrange,
+                                                    color: AppColors.arawaliOrange,
                                                   ),
                                                 ),
                                               ),
@@ -522,6 +522,8 @@ class OrderTicketPanel extends ConsumerWidget {
                                               unitPrice: item.unitPrice,
                                               initialQuantity: item.quantity,
                                               sku: item.product.defaultCode,
+                                              originalUnitPrice: item.originalUnitPrice,
+                                              discountPercent: item.discountPercent,
                                             );
                                             if (newQty != null) {
                                               controller.setLineQuantity(item.lineId, newQty);
@@ -697,11 +699,11 @@ class OrderTicketPanel extends ConsumerWidget {
                     children: [
                       const Text(
                         'Hemat Diskon Item:',
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.brandOrange),
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.arawaliOrange),
                       ),
                       Text(
                         '-${currency.format(controller.totalLineDiscounts)}',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.brandOrange),
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.arawaliOrange),
                       ),
                     ],
                   ),
@@ -713,11 +715,11 @@ class OrderTicketPanel extends ConsumerWidget {
                     children: [
                       Text(
                         'Diskon ${controller.orderDiscountPercent > 0 ? '(${controller.orderDiscountPercent.toStringAsFixed(0)}%)' : ''}:',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.brandOrange),
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.arawaliOrange),
                       ),
                       Text(
                         '-${currency.format(controller.orderDiscountTotal)}',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.brandOrange),
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.arawaliOrange),
                       ),
                     ],
                   ),
@@ -812,10 +814,23 @@ class OrderTicketPanel extends ConsumerWidget {
                             if (paymentResult != null && context.mounted) {
                               final completedItems = List<CartItem>.from(controller.cartItems);
                               final completedTotal = controller.total;
-                              final completedCustomer = controller.customer;
+                              final rawCustomer = controller.customer;
+                              final earnedPts = completedTotal >= 25000 ? (completedTotal ~/ 25000) : 0;
+                              final refundReversedPts = completedTotal <= -25000 ? ((-completedTotal) ~/ 25000) : 0;
+                              final usedPts = (savedRedeemedPts > 0 ? savedRedeemedPts : savedPointsDisc) + refundReversedPts;
+                              final completedCustomer = rawCustomer != null
+                                  ? rawCustomer.copyWith(
+                                      points: (rawCustomer.points.round() + earnedPts - usedPts).clamp(0, 999999999).toDouble(),
+                                    )
+                                  : null;
                               final completedChannelName = controller.channel.cleanDisplayName;
+                              final completedDeliveryPin = controller.channel.deliveryPin;
+                              final effectiveCustomerName = completedCustomer?.name ??
+                                  (completedDeliveryPin != null && completedDeliveryPin.trim().isNotEmpty ? completedDeliveryPin.trim() : null) ??
+                                  (completedChannelName.toLowerCase().contains('grab') || completedChannelName.toLowerCase().contains('shopee') ? completedChannelName : null);
                               final completedNote = controller.orderNote;
                               final enableKitchenSlip = controller.guardrails.enableKitchenSlip;
+                              final isFnbMode = controller.businessMode.isFnb;
                               final savedOrderNum = controller.orderNumber;
                               final cashierName = controller.activeCashier?.name ?? 'Staff';
                               final finalMethod = paymentResult.paymentMethod;
@@ -840,7 +855,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                     children: [
                                       Image.asset(
                                         'assets/images/store_logo.png',
-                                        height: 38,
+                                        height: 42,
                                         fit: BoxFit.contain,
                                       ),
                                       const SizedBox(width: 10),
@@ -850,7 +865,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                           Text(completedTotal < 0 ? 'Refund Successful!' : 'Order Successful!',
                                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                                           Text(
-                                            'OPEN ODOO POS',
+                                            isFnbMode ? 'PICK A JUICE POS' : 'ARAWALI STORE POS',
                                             style: const TextStyle(fontSize: 11, color: AppColors.primaryRed, fontWeight: FontWeight.bold),
                                           ),
                                         ],
@@ -913,8 +928,6 @@ class OrderTicketPanel extends ConsumerWidget {
                                           cashierName: cashierName,
                                           storeName: odooClient.profile.displayName.replaceAll(RegExp(r'\(.*?\)'), '').trim(),
                                           companyId: odooClient.profile.companyId,
-                                          customHeader: odooClient.profile.receiptHeader,
-                                          customFooter: odooClient.profile.receiptFooter,
                                         );
                                         if (context.mounted) {
                                           ScaffoldMessenger.of(context).showSnackBar(
@@ -937,6 +950,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                             trackingNumber: trackingNumber,
                                             items: completedItems,
                                             channelName: completedChannelName,
+                                            customerName: effectiveCustomerName,
                                             note: completedNote,
                                             cashierName: cashierName,
                                           );
@@ -1000,8 +1014,6 @@ class OrderTicketPanel extends ConsumerWidget {
                                       cashierName: cashierName,
                                       storeName: odooClient.profile.displayName.replaceAll(RegExp(r'\(.*?\)'), '').trim(),
                                       companyId: odooClient.profile.companyId,
-                                          customHeader: odooClient.profile.receiptHeader,
-                                          customFooter: odooClient.profile.receiptFooter,
                                     );
                                   }
 
@@ -1013,6 +1025,7 @@ class OrderTicketPanel extends ConsumerWidget {
                                       trackingNumber: trackingNumber,
                                       items: completedItems,
                                       channelName: completedChannelName,
+                                      customerName: effectiveCustomerName,
                                       note: completedNote,
                                       cashierName: cashierName,
                                     );

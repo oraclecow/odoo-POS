@@ -1,11 +1,11 @@
 {
-    "name": "Open Odoo POS",
-    "short_name": "Open Odoo POS",
+    "name": "Odoo POS",
+    "short_name": "Odoo POS",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#28B463",
-    "theme_color": "#28B463",
-    "description": "Open Odoo Point of Sale",
+    "background_color": "#56C5D0",
+    "theme_color": "#56C5D0",
+    "description": "Unified Odoo Point of Sale",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
